@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { teamsApi } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import TeamCard from '../components/TeamCard';
 import TeamModal from '../components/TeamModal';
 import { IconPlus, IconAlert, IconEmpty } from '../components/Icons';
 import './Dashboard.css';
 
 export default function Dashboard() {
+  const { isPatron } = useAuth();
   const [teams, setTeams] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -23,7 +25,7 @@ export default function Dashboard() {
       setTeams(data);
     } catch (err) {
       console.error('Ekipler çekilemedi:', err);
-      setError('Ekipler yüklenirken bir sorun oluştu. Lütfen Backend servisinin çalıştığından emin olun.');
+      setError(err.message || 'Ekipler yüklenirken bir sorun oluştu.');
     } finally {
       setLoading(false);
     }
@@ -63,14 +65,18 @@ export default function Dashboard() {
         <div className="dashboard-heading">
           <h1 className="dashboard-title">Şirket Ekipleri</h1>
           <p className="dashboard-subtitle">
-            Şirket bünyesindeki organizasyonel departmanlar, çalışma alanları ve aktif takımlar
+            {isPatron
+              ? 'Şirket bünyesindeki organizasyonel departmanlar, çalışma alanları ve aktif takımlar'
+              : 'Atandığınız çalışma alanı ve ekip bilgileri'}
           </p>
         </div>
 
-        <button type="button" className="btn-primary" onClick={handleOpenCreate}>
-          <IconPlus width={16} height={16} />
-          <span>Yeni Ekip Oluştur</span>
-        </button>
+        {isPatron && (
+          <button type="button" className="btn-primary" onClick={handleOpenCreate}>
+            <IconPlus width={16} height={16} />
+            <span>Yeni Ekip Oluştur</span>
+          </button>
+        )}
       </div>
 
       {/* Durum Göstergeleri: Yükleniyor / Hata / Boş Liste */}
@@ -102,11 +108,17 @@ export default function Dashboard() {
             <IconEmpty width={48} height={48} />
           </div>
           <h3>Henüz Ekip Bulunmuyor</h3>
-          <p>Şirket organizasyonunu başlatmak için ilk ekibinizi oluşturun.</p>
-          <button type="button" className="btn-primary" onClick={handleOpenCreate}>
-            <IconPlus width={16} height={16} />
-            <span>İlk Ekibi Oluştur</span>
-          </button>
+          <p>
+            {isPatron
+              ? 'Şirket organizasyonunu başlatmak için ilk ekibinizi oluşturun.'
+              : 'Hesabınız henüz bir ekibe atanmadı. Patron yöneticinizle iletişime geçiniz.'}
+          </p>
+          {isPatron && (
+            <button type="button" className="btn-primary" onClick={handleOpenCreate}>
+              <IconPlus width={16} height={16} />
+              <span>İlk Ekibi Oluştur</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -117,6 +129,7 @@ export default function Dashboard() {
             <TeamCard
               key={team.id ?? team.Id}
               team={team}
+              canEdit={isPatron}
               onEdit={handleOpenEdit}
             />
           ))}

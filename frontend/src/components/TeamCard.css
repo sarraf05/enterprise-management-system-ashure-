@@ -17,10 +17,6 @@
   border-color: var(--color-border-hover);
 }
 
-.team-card--pilot {
-  border: 1.5px solid var(--color-primary);
-}
-
 .team-card-accent {
   height: 5px;
   width: 100%;
@@ -68,18 +64,6 @@
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-}
-
-.pilot-pill {
-  font-size: 0.72rem;
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: var(--radius-pill);
-  background-color: var(--color-primary-light);
-  color: #004578;
-  border: 1px solid var(--color-primary-border);
-  letter-spacing: 0.3px;
-  text-transform: uppercase;
 }
 
 .btn-card-edit {

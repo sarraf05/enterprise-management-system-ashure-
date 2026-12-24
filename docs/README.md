@@ -71,7 +71,7 @@ Teams (1) ──────────< Sprints (N)
                           └───────────┘
 ```
 
-1. **`Teams`:** Şirket organizasyonundaki çalışma alanları (Core Yazılım Ekibi [Pilot], Tasarım, Veri Bilimi, Altyapı).
+1. **`Teams`:** Şirket organizasyonundaki çalışma alanları (Core Yazılım Ekibi, Tasarım, Veri Bilimi, Altyapı).
 2. **`Sprints`:** Ekibe (`TeamId`) bağlı zaman kutulu periyotlar (Ad, Başlangıç, Bitiş, Aktiflik).
 3. **`WorkItems` (Self-Referencing Ağaç):**
    - **`TeamId`:** İşin ait olduğu takımı belirtir.
@@ -89,11 +89,10 @@ Teams (1) ──────────< Sprints (N)
 
 ### 1. Ekipler Panosu (`/`)
 - Tüm ekipler kurumsal renkleriyle listelenir.
-- **Core Yazılım Ekibi** üzerinde `★ Pilot Ekip` rozeti bulunur.
 - Tıklandığında ekibin detay çalışma alanına (`/teams/1`) geçilir.
 
 ### 2. Ekip Çalışma Alanı (`/teams/:id`)
-- Üstte sol tarafta **"← Ekiplere Dön"** butonu, ekip adı ve pilot rozeti yer alır.
+- Üstte sol tarafta **"Ekiplere Dön"** butonu ve ekip adı yer alır.
 - İki ana sekme bulunur:
   1. **📋 Backlog Hiyerarşisi:**
      - İşler girintili ağaç yapısında listelenir.

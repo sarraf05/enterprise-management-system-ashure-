@@ -24,4 +24,14 @@ public class UpdateSprintDto
     public DateTime? StartDate { get; set; }
     public DateTime? EndDate { get; set; }
     public bool? IsActive { get; set; }
+    public bool? IsClosed { get; set; }
+    public DateTime? ClosedAt { get; set; }
+}
+
+public class CloseSprintDto
+{
+    /// <summary>
+    /// Tamamlanmamış işlerin aktarılacağı açık hedef sprint ID. Null ise Backlog'a taşınır.
+    /// </summary>
+    public int? TargetSprintId { get; set; }
 }

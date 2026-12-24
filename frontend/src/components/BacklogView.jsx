@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   IconPlus,
   IconChevronRight,
@@ -12,10 +12,27 @@ import {
   IconFeature,
   IconUserStory,
   IconTask,
+  IconBug,
+  IconSearch,
+  IconClose,
+  IconArrowUpRight,
+  IconLock,
 } from './Icons';
+import {
+  getAncestorChain,
+  formatTypeShort,
+  getSprintPhase,
+  PRIORITY_OPTIONS,
+  getPriorityLabel,
+  matchesWorkItemFilters,
+  sortWorkItems,
+} from '../utils/hierarchy';
+import { useAuth } from '../context/AuthContext';
 import './BacklogView.css';
 
-// Tür ikonları eşleştirmesi
+const STATUS_OPTIONS = ['New', 'Undone', 'Testing', 'Blocked', 'Closed'];
+const TYPE_OPTIONS = ['Epic', 'Feature', 'UserStory', 'Task', 'Bug'];
+
 function getTypeIcon(type) {
   switch (type) {
     case 'Epic':
@@ -26,6 +43,8 @@ function getTypeIcon(type) {
       return <IconUserStory width={13} height={13} />;
     case 'Task':
       return <IconTask width={13} height={13} />;
+    case 'Bug':
+      return <IconBug width={13} height={13} />;
     default:
       return null;
   }
@@ -35,11 +54,101 @@ export default function BacklogView({
   workItems,
   sprints,
   onSelectItem,
+  onPreviewItem,
+  onUpdateStatus,
   onAddSubItem,
   onOpenCreateModal,
+  onOpenSprint,
+  focusItemId,
+  onFocusConsumed,
 }) {
-  // Kural 4: Varsayılan olarak tüm dallar KAPALI (sadece en üst Epic'ler görünür)
+  const { canCreateWorkItemType } = useAuth();
+  // Varsayılan olarak tüm dallar KAPALI (yalnızca üst Epic'ler görünür)
   const [expandedIds, setExpandedIds] = useState(new Set());
+  const [highlightedId, setHighlightedId] = useState(null);
+  const rowRefs = useRef(new Map());
+
+  // Arama, Filtreleme ve Sıralama State'leri
+  const [searchQuery, setSearchQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [priorityFilter, setPriorityFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('default');
+
+  const hasActiveFilters =
+    Boolean(searchQuery.trim()) ||
+    typeFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    priorityFilter !== 'ALL' ||
+    sortBy !== 'default';
+
+  const isFiltering =
+    Boolean(searchQuery.trim()) ||
+    typeFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    priorityFilter !== 'ALL';
+
+  const handleClearFilters = () => {
+    setSearchQuery('');
+    setTypeFilter('ALL');
+    setStatusFilter('ALL');
+    setPriorityFilter('ALL');
+    setSortBy('default');
+  };
+
+  // Sprint'ten "Backlog'da Gör" ile gelindiğinde üst dalları aç, kaydır ve vurgula
+  useEffect(() => {
+    if (!focusItemId) return;
+
+    const itemMap = new Map();
+    workItems.forEach((item) => itemMap.set(item.id, item));
+
+    const targetItem = itemMap.get(focusItemId);
+    if (!targetItem) {
+      if (onFocusConsumed) onFocusConsumed();
+      return;
+    }
+
+    // Üst parentId zincirini toplayıp tüm ataları genişlet
+    const ancestorIds = [];
+    const visited = new Set([targetItem.id]);
+    let currentParentId = targetItem.parentId;
+    while (currentParentId && itemMap.has(currentParentId) && !visited.has(currentParentId)) {
+      visited.add(currentParentId);
+      ancestorIds.push(currentParentId);
+      currentParentId = itemMap.get(currentParentId).parentId;
+    }
+
+    if (ancestorIds.length > 0) {
+      setExpandedIds((prev) => {
+        const next = new Set(prev);
+        ancestorIds.forEach((aid) => next.add(aid));
+        return next;
+      });
+    }
+
+    setHighlightedId(targetItem.id);
+
+    const scrollTimer = setTimeout(() => {
+      const rowEl = rowRefs.current.get(targetItem.id);
+      if (rowEl && typeof rowEl.scrollIntoView === 'function') {
+        rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
+
+    const clearHighlightTimer = setTimeout(() => {
+      setHighlightedId((prev) => (prev === targetItem.id ? null : prev));
+    }, 2600);
+
+    if (onFocusConsumed) {
+      onFocusConsumed();
+    }
+
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearHighlightTimer);
+    };
+  }, [focusItemId, workItems, onFocusConsumed]);
 
   const toggleExpand = (id, e) => {
     e.stopPropagation();
@@ -51,7 +160,6 @@ export default function BacklogView({
     });
   };
 
-  // Tümünü Genişlet / Tümünü Daralt
   const handleExpandAll = () => {
     const allIds = new Set(workItems.map((w) => w.id));
     setExpandedIds(allIds);
@@ -63,58 +171,101 @@ export default function BacklogView({
 
   const isAllExpanded = expandedIds.size >= workItems.length && workItems.length > 0;
 
-  // Sprint ismini id üzerinden bul
-  const getSprintName = (sprintId) => {
-    if (!sprintId) return 'Backlog';
-    const s = sprints.find((sp) => sp.id === sprintId);
-    return s ? s.name : `Sprint #${sprintId}`;
+  const getSprintInfo = (sprintId) => {
+    if (!sprintId) return null;
+    return sprints.find((sp) => sp.id === sprintId) || { id: sprintId, name: `Sprint #${sprintId}`, isClosed: false };
   };
 
-  // Hiyerarşik ağacı inşa et (Epic -> Feature -> UserStory -> Task)
   const buildTree = () => {
     const itemMap = new Map();
     workItems.forEach((item) => {
       itemMap.set(item.id, { ...item, children: [] });
     });
 
+    const filterParams = {
+      query: searchQuery,
+      type: typeFilter,
+      status: statusFilter,
+      priority: priorityFilter,
+    };
+
+    const visibleIds = new Set();
+    if (isFiltering) {
+      workItems.forEach((item) => {
+        if (matchesWorkItemFilters(item, filterParams)) {
+          visibleIds.add(item.id);
+          // Üst dalları da ağaç bağlamı bozulmadan dahil et
+          const visited = new Set([item.id]);
+          let pid = item.parentId;
+          while (pid && itemMap.has(pid) && !visited.has(pid)) {
+            visited.add(pid);
+            visibleIds.add(pid);
+            pid = itemMap.get(pid).parentId;
+          }
+        }
+      });
+    }
+
     const roots = [];
     workItems.forEach((item) => {
+      if (isFiltering && !visibleIds.has(item.id)) return;
       const node = itemMap.get(item.id);
-      if (item.parentId && itemMap.has(item.parentId)) {
+      if (item.parentId && itemMap.has(item.parentId) && (!isFiltering || visibleIds.has(item.parentId))) {
         itemMap.get(item.parentId).children.push(node);
       } else {
         roots.push(node);
       }
     });
 
-    return roots;
+    const sortRecursive = (nodes) => {
+      const sorted = sortWorkItems(nodes, sortBy);
+      sorted.forEach((n) => {
+        if (n.children && n.children.length > 0) {
+          n.children = sortRecursive(n.children);
+        }
+      });
+      return sorted;
+    };
+
+    return sortRecursive(roots);
   };
 
   const treeData = buildTree();
 
-  // Rekürsif Ağaç Satırı
   const renderItemNode = (node, depth = 0) => {
     const hasChildren = node.children && node.children.length > 0;
-    const isExpanded = expandedIds.has(node.id);
+    const isExpanded = isFiltering ? true : expandedIds.has(node.id);
+    const isHighlighted = highlightedId === node.id;
+    const sprintInfo = getSprintInfo(node.sprintId);
+    const sprintPhase = getSprintPhase(sprintInfo);
+    const ancestors = getAncestorChain(node, workItems);
+    const priorityLabel = getPriorityLabel(node.priority);
 
-    // Alt öğe ekleme kuralı
     let canAddChild = false;
     let addChildLabel = '';
-    if (node.type === 'Epic') {
+    if (node.type === 'Epic' && canCreateWorkItemType('Feature')) {
       canAddChild = true;
       addChildLabel = 'Feature Ekle';
-    } else if (node.type === 'Feature') {
+    } else if (node.type === 'Feature' && canCreateWorkItemType('UserStory')) {
       canAddChild = true;
       addChildLabel = 'Story Ekle';
     } else if (node.type === 'UserStory') {
       canAddChild = true;
       addChildLabel = 'Task Ekle';
     }
+    const canEditNodeStatus = !sprintInfo?.isClosed && canCreateWorkItemType(node.type);
 
     return (
       <div key={node.id} className="tree-node-wrapper">
         <div
-          className={`tree-row tree-row--${node.type.toLowerCase()}`}
+          ref={(el) => {
+            if (el) rowRefs.current.set(node.id, el);
+            else rowRefs.current.delete(node.id);
+          }}
+          data-workitem-id={node.id}
+          className={`tree-row tree-row--${node.type.toLowerCase()} ${
+            isHighlighted ? 'tree-row--highlighted' : ''
+          }`}
           style={{ paddingLeft: `${depth * 28 + 18}px` }}
           onClick={() => onSelectItem(node)}
         >
@@ -138,43 +289,122 @@ export default function BacklogView({
             )}
           </div>
 
-          {/* Tür Rozeti (Vektör İkonlu) */}
+          {/* Tür Rozeti */}
           <span className={`type-badge type-badge--${node.type.toLowerCase()}`}>
             {getTypeIcon(node.type)}
             <span>{node.type}</span>
           </span>
 
-          {/* Başlık ve Vurgu Rozetleri */}
-          <div className="tree-title-group">
-            <span className="item-id">#{node.id}</span>
-            <span className="item-title">{node.title}</span>
+          {/* Başlık, Bağlam Yolu ve Vurgu Rozetleri */}
+          <div className="tree-title-stack">
+            <div className="tree-title-group">
+              <span className="item-id">#{node.id}</span>
+              <span className="item-title">{node.title}</span>
 
-            {/* Dışa Bağımlılık Vurgusu (Vektör ikonlu) */}
-            {node.type === 'UserStory' && node.externalDependency && (
-              <span className="dependency-pill" title={`Dışa Bağımlılık: ${node.externalDependency}`}>
-                <IconAlert width={12} height={12} />
-                <span>Bağımlılık Mevcut</span>
-              </span>
-            )}
+              {node.type === 'UserStory' && node.storyPoints !== null && node.storyPoints !== undefined && (
+                <span className="sp-badge" title={`Story Points: ${node.storyPoints}`}>
+                  {node.storyPoints} SP
+                </span>
+              )}
 
-            {/* Kabul Kriteri Vurgusu (Vektör ikonlu) */}
-            {node.type === 'Task' && node.acceptanceCriteria && (
-              <span className="criteria-pill" title={`Kabul Kriteri: ${node.acceptanceCriteria}`}>
-                <IconCheck width={12} height={12} />
-                <span>Kriter Tanımlı</span>
-              </span>
+              {node.type === 'UserStory' && Number(node?.unresolvedDependencyCount ?? 0) > 0 && (
+                <span
+                  className="dep-lock-pill"
+                  title={`Çözülmemiş ${node.unresolvedDependencyCount} dış bağımlılık bekliyor`}
+                >
+                  <IconLock width={11} height={11} />
+                  <span>Dış Bağımlılık Bekliyor ({node.unresolvedDependencyCount})</span>
+                </span>
+              )}
+
+              {node.type === 'UserStory' && node.externalDependency && (
+                <span className="dependency-pill" title={`Dışa Bağımlılık: ${node.externalDependency}`}>
+                  <IconAlert width={12} height={12} />
+                  <span>Bağımlılık Mevcut</span>
+                </span>
+              )}
+
+              {node.type === 'Task' && node.acceptanceCriteria && (
+                <span className="criteria-pill" title={`Kabul Kriteri: ${node.acceptanceCriteria}`}>
+                  <IconCheck width={12} height={12} />
+                  <span>Kriter Tanımlı</span>
+                </span>
+              )}
+            </div>
+
+            {ancestors.length > 0 && (
+              <div className="tree-breadcrumb-line" onClick={(e) => e.stopPropagation()}>
+                {ancestors.map((anc, idx) => (
+                  <React.Fragment key={anc.id}>
+                    {idx > 0 && <span className="tree-bc-sep">›</span>}
+                    <button
+                      type="button"
+                      className="tree-bc-btn"
+                      onClick={() => (onPreviewItem ? onPreviewItem(anc) : onSelectItem(anc))}
+                      title={`${formatTypeShort(anc.type)} #${anc.id}: ${anc.title}`}
+                    >
+                      {formatTypeShort(anc.type)} #{anc.id}
+                    </button>
+                  </React.Fragment>
+                ))}
+              </div>
             )}
           </div>
 
-          {/* Sağ Alan: Sprint, 5'li Durum Rozeti, Alt Öğe Ekle */}
+          {/* Sağ Alan: Tıklanabilir Sprint Rozeti, Durum Rozeti, Alt Öğe Ekle */}
           <div className="tree-row-meta">
-            <span className={`sprint-pill ${node.sprintId ? 'is-sprint' : 'is-backlog'}`}>
-              {getSprintName(node.sprintId)}
+            {sprintInfo ? (
+              <button
+                type="button"
+                className={`sprint-pill is-sprint is-clickable ${sprintInfo.isClosed ? 'is-closed' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onOpenSprint) onOpenSprint(sprintInfo.id);
+                }}
+                title={`${sprintInfo.name} (${sprintPhase.label}) görünümüne git`}
+              >
+                <span>{sprintInfo.name}</span>
+                <IconArrowUpRight width={11} height={11} />
+              </button>
+            ) : (
+              <span className="sprint-pill is-backlog">Backlog</span>
+            )}
+
+            <span className={`priority-pill priority-pill--${priorityLabel.toLowerCase()}`}>
+              {priorityLabel}
             </span>
 
-            <span className={`status-badge status-badge--${node.status.toLowerCase()}`}>
-              {node.status}
-            </span>
+            {onUpdateStatus ? (
+              <select
+                className={`backlog-status-select backlog-status-select--${node.status.toLowerCase()}`}
+                value={node.status}
+                disabled={!canEditNodeStatus}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  e.stopPropagation();
+                  if (!canEditNodeStatus) return;
+                  onUpdateStatus(node.id, e.target.value);
+                }}
+                aria-label={`#${node.id} durum seçici`}
+                title={
+                  sprintInfo?.isClosed
+                    ? 'Kapalı sprintteki öğe değiştirilemez'
+                    : !canCreateWorkItemType(node.type)
+                      ? `${node.type} düzenleme yetkiniz yok (salt-okunur)`
+                      : 'Durumu değiştir'
+                }
+              >
+                {STATUS_OPTIONS.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className={`status-badge status-badge--${node.status.toLowerCase()}`}>
+                {node.status}
+              </span>
+            )}
 
             {canAddChild && (
               <button
@@ -193,7 +423,6 @@ export default function BacklogView({
           </div>
         </div>
 
-        {/* Çocuk Öğeler (Sadece Açıldığında Render Edilir) */}
         {hasChildren && isExpanded && (
           <div className="tree-children-container">
             {node.children.map((child) => renderItemNode(child, depth + 1))}
@@ -215,7 +444,6 @@ export default function BacklogView({
         </div>
 
         <div className="backlog-toolbar-actions">
-          {/* Tümünü Aç / Tümünü Daralt Butonu */}
           {workItems.length > 0 && (
             <button
               type="button"
@@ -248,6 +476,89 @@ export default function BacklogView({
         </div>
       </div>
 
+      {/* Arama, Filtreleme ve Sıralama Çubuğu */}
+      {workItems.length > 0 && (
+        <div className="filter-bar">
+          <div className="filter-search-wrap">
+            <span className="filter-search-icon">
+              <IconSearch width={15} height={15} />
+            </span>
+            <input
+              type="text"
+              className="filter-search-input"
+              placeholder="#ID veya başlık içinde ara..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+
+          <select
+            className="filter-select"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            aria-label="Tür filtresi"
+          >
+            <option value="ALL">Tür: Tümü</option>
+            {TYPE_OPTIONS.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="filter-select"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Durum filtresi"
+          >
+            <option value="ALL">Durum: Tümü</option>
+            {STATUS_OPTIONS.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="filter-select"
+            value={priorityFilter}
+            onChange={(e) => setPriorityFilter(e.target.value)}
+            aria-label="Öncelik filtresi"
+          >
+            <option value="ALL">Öncelik: Tümü</option>
+            {PRIORITY_OPTIONS.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="filter-select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            aria-label="Sıralama"
+          >
+            <option value="default">Sıralama: Varsayılan</option>
+            <option value="priority">Öncelik (Critical → Low)</option>
+            <option value="storyPoints">Story Point</option>
+            <option value="id">ID</option>
+          </select>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="btn-clear-filters"
+              onClick={handleClearFilters}
+            >
+              <IconClose width={13} height={13} />
+              <span>Filtreleri Temizle</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Ağaç Görünümü */}
       {workItems.length === 0 ? (
         <div className="backlog-empty">
@@ -263,6 +574,21 @@ export default function BacklogView({
           >
             <IconPlus width={15} height={15} />
             <span>İlk İşi Ekle</span>
+          </button>
+        </div>
+      ) : treeData.length === 0 ? (
+        <div className="backlog-empty">
+          <div className="empty-icon-wrap">
+            <IconSearch width={40} height={40} />
+          </div>
+          <h3>Filtrelere Uygun İş Öğesi Bulunamadı</h3>
+          <p>Arama metnini veya seçili filtreleri değiştirerek tekrar deneyin.</p>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={handleClearFilters}
+          >
+            Filtreleri Temizle
           </button>
         </div>
       ) : (

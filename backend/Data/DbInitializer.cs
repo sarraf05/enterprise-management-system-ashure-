@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Ashure.Backend.Models;
 
 namespace Ashure.Backend.Data;
@@ -8,6 +9,235 @@ public static class DbInitializer
     {
         context.Database.EnsureCreated();
 
+        // Mevcut SQLite veritabanları için güvenli (idempotent) şema güncellemeleri
+        using (var connection = context.Database.GetDbConnection())
+        {
+            connection.Open();
+            // Helper: Kolon yoksa güvenli şekilde ekle
+            static bool HasColumn(System.Data.Common.DbConnection conn, string table, string column)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = $"PRAGMA table_info(\"{table}\");";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                return false;
+            }
+
+            static void EnsureColumn(System.Data.Common.DbConnection conn, string table, string column, string definition)
+            {
+                if (!HasColumn(conn, table, column))
+                {
+                    using var alterCmd = conn.CreateCommand();
+                    alterCmd.CommandText = $"ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" {definition};";
+                    alterCmd.ExecuteNonQuery();
+                }
+            }
+
+            // 1) Organizations tablosunu önce oluştur
+            using (var orgCmd = connection.CreateCommand())
+            {
+                orgCmd.CommandText = @"
+                    CREATE TABLE IF NOT EXISTS ""Organizations"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_Organizations"" PRIMARY KEY AUTOINCREMENT,
+                        ""Name"" TEXT NOT NULL,
+                        ""Slug"" TEXT NOT NULL UNIQUE,
+                        ""CreatedAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+                    );";
+                orgCmd.ExecuteNonQuery();
+            }
+
+            EnsureColumn(connection, "WorkItems", "Priority", "TEXT NOT NULL DEFAULT 'Medium'");
+
+            using (var tablesCmd = connection.CreateCommand())
+            {
+                tablesCmd.CommandText = @"
+                    CREATE TABLE IF NOT EXISTS ""WorkItemComments"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_WorkItemComments"" PRIMARY KEY AUTOINCREMENT,
+                        ""WorkItemId"" INTEGER NOT NULL,
+                        ""AuthorName"" TEXT NOT NULL DEFAULT 'Ekip Üyesi',
+                        ""Content"" TEXT NOT NULL,
+                        ""CreatedAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                        CONSTRAINT ""FK_WorkItemComments_WorkItems_WorkItemId"" FOREIGN KEY (""WorkItemId"") REFERENCES ""WorkItems"" (""Id"") ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS ""WorkItemActivities"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_WorkItemActivities"" PRIMARY KEY AUTOINCREMENT,
+                        ""WorkItemId"" INTEGER NOT NULL,
+                        ""Action"" TEXT NOT NULL,
+                        ""FieldName"" TEXT NOT NULL,
+                        ""OldValue"" TEXT NULL,
+                        ""NewValue"" TEXT NULL,
+                        ""CreatedAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                        CONSTRAINT ""FK_WorkItemActivities_WorkItems_WorkItemId"" FOREIGN KEY (""WorkItemId"") REFERENCES ""WorkItems"" (""Id"") ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS ""Users"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_Users"" PRIMARY KEY AUTOINCREMENT,
+                        ""OrganizationId"" INTEGER NOT NULL DEFAULT 1,
+                        ""TeamId"" INTEGER NULL,
+                        ""Username"" TEXT NOT NULL UNIQUE,
+                        ""Email"" TEXT NOT NULL UNIQUE,
+                        ""FullName"" TEXT NOT NULL,
+                        ""PasswordHash"" TEXT NOT NULL,
+                        ""Role"" TEXT NOT NULL DEFAULT 'Member',
+                        ""IsActive"" INTEGER NOT NULL DEFAULT 1,
+                        ""MustChangePassword"" INTEGER NOT NULL DEFAULT 1,
+                        ""FailedLoginAttempts"" INTEGER NOT NULL DEFAULT 0,
+                        ""LockoutEnd"" TEXT NULL,
+                        ""CreatedAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                        CONSTRAINT ""FK_Users_Organizations_OrganizationId"" FOREIGN KEY (""OrganizationId"") REFERENCES ""Organizations"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_Users_Teams_TeamId"" FOREIGN KEY (""TeamId"") REFERENCES ""Teams"" (""Id"") ON DELETE SET NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS ""UserPermissions"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_UserPermissions"" PRIMARY KEY AUTOINCREMENT,
+                        ""UserId"" INTEGER NOT NULL UNIQUE,
+                        ""CanCreateEpic"" INTEGER NOT NULL DEFAULT 0,
+                        ""CanCreateFeature"" INTEGER NOT NULL DEFAULT 0,
+                        ""CanCreateUserStory"" INTEGER NOT NULL DEFAULT 0,
+                        ""CanCreateSprint"" INTEGER NOT NULL DEFAULT 0,
+                        ""CanManageDependencies"" INTEGER NOT NULL DEFAULT 0,
+                        CONSTRAINT ""FK_UserPermissions_Users_UserId"" FOREIGN KEY (""UserId"") REFERENCES ""Users"" (""Id"") ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS ""RefreshTokens"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_RefreshTokens"" PRIMARY KEY AUTOINCREMENT,
+                        ""UserId"" INTEGER NOT NULL,
+                        ""TokenHash"" TEXT NOT NULL UNIQUE,
+                        ""ExpiresAt"" TEXT NOT NULL,
+                        ""RevokedAt"" TEXT NULL,
+                        ""CreatedAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                        CONSTRAINT ""FK_RefreshTokens_Users_UserId"" FOREIGN KEY (""UserId"") REFERENCES ""Users"" (""Id"") ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS ""AuditLogs"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_AuditLogs"" PRIMARY KEY AUTOINCREMENT,
+                        ""OrganizationId"" INTEGER NULL,
+                        ""UserId"" INTEGER NULL,
+                        ""TeamId"" INTEGER NULL,
+                        ""Action"" TEXT NOT NULL,
+                        ""TargetType"" TEXT NULL,
+                        ""TargetId"" TEXT NULL,
+                        ""Details"" TEXT NULL,
+                        ""IpAddress"" TEXT NULL,
+                        ""CreatedAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                        CONSTRAINT ""FK_AuditLogs_Organizations_OrganizationId"" FOREIGN KEY (""OrganizationId"") REFERENCES ""Organizations"" (""Id"") ON DELETE SET NULL,
+                        CONSTRAINT ""FK_AuditLogs_Users_UserId"" FOREIGN KEY (""UserId"") REFERENCES ""Users"" (""Id"") ON DELETE SET NULL
+                    );";
+                tablesCmd.ExecuteNonQuery();
+            }
+
+            // 2) Mevcut tablolara OrganizationId kolonunu index oluşturmadan önce ekle
+            EnsureColumn(connection, "Teams", "OrganizationId", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumn(connection, "Sprints", "OrganizationId", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumn(connection, "WorkItems", "OrganizationId", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumn(connection, "WorkItems", "AssigneeUserId", "INTEGER NULL");
+            EnsureColumn(connection, "Users", "OrganizationId", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumn(connection, "Users", "DailyLimit", "INTEGER NOT NULL DEFAULT 5");
+            EnsureColumn(connection, "AuditLogs", "OrganizationId", "INTEGER NULL");
+
+            using (var step42Cmd = connection.CreateCommand())
+            {
+                step42Cmd.CommandText = @"
+                    CREATE TABLE IF NOT EXISTS ""DailyProgressLogs"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_DailyProgressLogs"" PRIMARY KEY AUTOINCREMENT,
+                        ""OrganizationId"" INTEGER NOT NULL DEFAULT 1,
+                        ""UserId"" INTEGER NOT NULL,
+                        ""Date"" TEXT NOT NULL,
+                        ""CompletedPoints"" INTEGER NOT NULL DEFAULT 0,
+                        ""DailyLimit"" INTEGER NOT NULL DEFAULT 5,
+                        ""IsBelowLimit"" INTEGER NOT NULL DEFAULT 0,
+                        UNIQUE(""OrganizationId"", ""UserId"", ""Date""),
+                        CONSTRAINT ""FK_DailyProgressLogs_Organizations_OrganizationId"" FOREIGN KEY (""OrganizationId"") REFERENCES ""Organizations"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_DailyProgressLogs_Users_UserId"" FOREIGN KEY (""UserId"") REFERENCES ""Users"" (""Id"") ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS ""Notifications"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_Notifications"" PRIMARY KEY AUTOINCREMENT,
+                        ""OrganizationId"" INTEGER NOT NULL DEFAULT 1,
+                        ""UserId"" INTEGER NOT NULL,
+                        ""Type"" TEXT NOT NULL,
+                        ""Title"" TEXT NOT NULL,
+                        ""Message"" TEXT NOT NULL,
+                        ""RelatedWorkItemId"" INTEGER NULL,
+                        ""WindowKey"" TEXT NULL,
+                        ""IsRead"" INTEGER NOT NULL DEFAULT 0,
+                        ""CreatedAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                        CONSTRAINT ""FK_Notifications_Organizations_OrganizationId"" FOREIGN KEY (""OrganizationId"") REFERENCES ""Organizations"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_Notifications_Users_UserId"" FOREIGN KEY (""UserId"") REFERENCES ""Users"" (""Id"") ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS ""WorkItemDependencies"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_WorkItemDependencies"" PRIMARY KEY AUTOINCREMENT,
+                        ""OrganizationId"" INTEGER NOT NULL DEFAULT 1,
+                        ""SourceWorkItemId"" INTEGER NOT NULL,
+                        ""SourceTeamId"" INTEGER NOT NULL,
+                        ""TargetTeamId"" INTEGER NOT NULL,
+                        ""Description"" TEXT NOT NULL,
+                        ""Status"" TEXT NOT NULL DEFAULT 'Pending',
+                        ""ResolvedByUserId"" INTEGER NULL,
+                        ""ResolvedAt"" TEXT NULL,
+                        ""CreatedAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                        CONSTRAINT ""FK_WorkItemDependencies_Organizations_OrganizationId"" FOREIGN KEY (""OrganizationId"") REFERENCES ""Organizations"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_WorkItemDependencies_WorkItems_SourceWorkItemId"" FOREIGN KEY (""SourceWorkItemId"") REFERENCES ""WorkItems"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_WorkItemDependencies_Teams_SourceTeamId"" FOREIGN KEY (""SourceTeamId"") REFERENCES ""Teams"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_WorkItemDependencies_Teams_TargetTeamId"" FOREIGN KEY (""TargetTeamId"") REFERENCES ""Teams"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_WorkItemDependencies_Users_ResolvedByUserId"" FOREIGN KEY (""ResolvedByUserId"") REFERENCES ""Users"" (""Id"") ON DELETE SET NULL
+                    );";
+                step42Cmd.ExecuteNonQuery();
+            }
+
+            EnsureColumn(connection, "Notifications", "WindowKey", "TEXT NULL");
+
+            // 3) Varsayılan organizasyon oluştur (yoksa) ve eski kayıtları ilişkilendir
+            long defaultOrgId;
+            using (var checkOrg = connection.CreateCommand())
+            {
+                checkOrg.CommandText = "SELECT \"Id\" FROM \"Organizations\" ORDER BY \"Id\" ASC LIMIT 1;";
+                var scalar = checkOrg.ExecuteScalar();
+                if (scalar == null || scalar == DBNull.Value)
+                {
+                    using var insertOrg = connection.CreateCommand();
+                    insertOrg.CommandText = "INSERT INTO \"Organizations\" (\"Name\", \"Slug\", \"CreatedAt\") VALUES ('Varsayılan Organizasyon', 'varsayilan-organizasyon', CURRENT_TIMESTAMP); SELECT last_insert_rowid();";
+                    defaultOrgId = Convert.ToInt64(insertOrg.ExecuteScalar());
+                }
+                else
+                {
+                    defaultOrgId = Convert.ToInt64(scalar);
+                }
+            }
+
+            using (var backfillCmd = connection.CreateCommand())
+            {
+                backfillCmd.CommandText = $@"
+                    UPDATE ""Teams"" SET ""OrganizationId"" = {defaultOrgId} WHERE ""OrganizationId"" IS NULL OR ""OrganizationId"" <= 0;
+                    UPDATE ""Sprints"" SET ""OrganizationId"" = {defaultOrgId} WHERE ""OrganizationId"" IS NULL OR ""OrganizationId"" <= 0;
+                    UPDATE ""WorkItems"" SET ""OrganizationId"" = {defaultOrgId} WHERE ""OrganizationId"" IS NULL OR ""OrganizationId"" <= 0;
+                    UPDATE ""Users"" SET ""OrganizationId"" = {defaultOrgId} WHERE ""OrganizationId"" IS NULL OR ""OrganizationId"" <= 0;
+                    UPDATE ""AuditLogs"" SET ""OrganizationId"" = {defaultOrgId} WHERE ""OrganizationId"" IS NULL AND ""UserId"" IS NOT NULL;
+                    CREATE INDEX IF NOT EXISTS ""IX_Teams_OrganizationId"" ON ""Teams"" (""OrganizationId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_Sprints_OrganizationId"" ON ""Sprints"" (""OrganizationId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_WorkItems_OrganizationId"" ON ""WorkItems"" (""OrganizationId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_Users_OrganizationId"" ON ""Users"" (""OrganizationId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_AuditLogs_OrganizationId"" ON ""AuditLogs"" (""OrganizationId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_DailyProgressLogs_Org_User_Date"" ON ""DailyProgressLogs"" (""OrganizationId"", ""UserId"", ""Date"");
+                    CREATE INDEX IF NOT EXISTS ""IX_Notifications_Org_User_Read"" ON ""Notifications"" (""OrganizationId"", ""UserId"", ""IsRead"");
+                    CREATE INDEX IF NOT EXISTS ""IX_Dependencies_Org_Source"" ON ""WorkItemDependencies"" (""OrganizationId"", ""SourceWorkItemId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_Dependencies_Org_Target"" ON ""WorkItemDependencies"" (""OrganizationId"", ""TargetTeamId"", ""Status"");";
+                backfillCmd.ExecuteNonQuery();
+            }
+        }
+
+        var defaultOrg = context.Organizations.OrderBy(o => o.Id).FirstOrDefault();
+        if (defaultOrg == null)
+        {
+            defaultOrg = new Organization
+            {
+                Name = "Varsayılan Organizasyon",
+                Slug = "varsayilan-organizasyon",
+                CreatedAt = DateTime.UtcNow
+            };
+            context.Organizations.Add(defaultOrg);
+            context.SaveChanges();
+        }
+
         // 1. Ekipleri Ekle (Yoksa)
         if (!context.Teams.Any())
         {
@@ -15,34 +245,34 @@ public static class DbInitializer
             {
                 new Team
                 {
+                    OrganizationId = defaultOrg.Id,
                     Name = "Core Yazılım Ekibi",
                     Description = "Şirketin ana yazılım geliştirme süreçlerini yöneten ve ürün altyapısını inşa eden çekirdek ekip.",
-                    IconColor = "#0078D4", // Azure Mavisi (Pilot Ekip Vurgusu)
-                    IsPilot = true,
+                    IconColor = "#0078D4", // Azure Mavisi
                     CreatedAt = DateTime.UtcNow
                 },
                 new Team
                 {
+                    OrganizationId = defaultOrg.Id,
                     Name = "Ürün ve Arayüz Tasarımı",
                     Description = "Kullanıcı deneyimi (UX) ve arayüz tasarımı (UI) süreçlerini yürüten ekip.",
                     IconColor = "#8661C5", // Kurumsal Mor
-                    IsPilot = false,
                     CreatedAt = DateTime.UtcNow
                 },
                 new Team
                 {
+                    OrganizationId = defaultOrg.Id,
                     Name = "Veri Bilimi ve Yapay Zeka",
                     Description = "Veri analizi, makine öğrenimi modelleri ve yapay zeka çözümleri geliştiren ekip.",
                     IconColor = "#107C10", // Zümrüt Yeşili
-                    IsPilot = false,
                     CreatedAt = DateTime.UtcNow
                 },
                 new Team
                 {
+                    OrganizationId = defaultOrg.Id,
                     Name = "Bulut ve Altyapı Yönetimi",
                     Description = "Sunucu, ağ ve bulut altyapısının kurulumu, izlenmesi ve optimizasyonundan sorumlu ekip.",
                     IconColor = "#D83B01", // Canlı Turuncu
-                    IsPilot = false,
                     CreatedAt = DateTime.UtcNow
                 }
             };
@@ -51,14 +281,15 @@ public static class DbInitializer
             context.SaveChanges();
         }
 
-        // 2. Pilot Ekip ("Core Yazılım Ekibi") İçin Sprint ve Hiyerarşik WorkItem Verilerini Ekle
-        var pilotTeam = context.Teams.FirstOrDefault(t => t.IsPilot);
-        if (pilotTeam != null && !context.Sprints.Any(s => s.TeamId == pilotTeam.Id))
+        // 2. İlk Ekip ("Core Yazılım Ekibi") İçin Örnek Sprint ve Hiyerarşik WorkItem Verilerini Ekle
+        var defaultTeam = context.Teams.Where(t => t.OrganizationId == defaultOrg.Id).OrderBy(t => t.Id).FirstOrDefault();
+        if (defaultTeam != null && !context.Sprints.Any(s => s.TeamId == defaultTeam.Id && s.OrganizationId == defaultOrg.Id))
         {
             // Aktif Sprint 1
             var sprint1 = new Sprint
             {
-                TeamId = pilotTeam.Id,
+                OrganizationId = defaultOrg.Id,
+                TeamId = defaultTeam.Id,
                 Name = "Sprint 1",
                 StartDate = DateTime.UtcNow,
                 EndDate = DateTime.UtcNow.AddDays(14),
@@ -70,7 +301,8 @@ public static class DbInitializer
             // 1 Adet Epic
             var epic = new WorkItem
             {
-                TeamId = pilotTeam.Id,
+                OrganizationId = defaultOrg.Id,
+                TeamId = defaultTeam.Id,
                 SprintId = sprint1.Id,
                 ParentId = null,
                 Type = "Epic",
@@ -85,7 +317,8 @@ public static class DbInitializer
             // Epic altında 1 Adet Feature
             var feature = new WorkItem
             {
-                TeamId = pilotTeam.Id,
+                OrganizationId = defaultOrg.Id,
+                TeamId = defaultTeam.Id,
                 SprintId = sprint1.Id,
                 ParentId = epic.Id,
                 Type = "Feature",
@@ -100,7 +333,8 @@ public static class DbInitializer
             // Feature altında 2 Adet User Story
             var userStory1 = new WorkItem
             {
-                TeamId = pilotTeam.Id,
+                OrganizationId = defaultOrg.Id,
+                TeamId = defaultTeam.Id,
                 SprintId = sprint1.Id,
                 ParentId = feature.Id,
                 Type = "UserStory",
@@ -113,7 +347,8 @@ public static class DbInitializer
 
             var userStory2 = new WorkItem
             {
-                TeamId = pilotTeam.Id,
+                OrganizationId = defaultOrg.Id,
+                TeamId = defaultTeam.Id,
                 SprintId = sprint1.Id,
                 ParentId = feature.Id,
                 Type = "UserStory",
@@ -130,7 +365,8 @@ public static class DbInitializer
             // User Story 1 altında 2 Adet Task
             var task1 = new WorkItem
             {
-                TeamId = pilotTeam.Id,
+                OrganizationId = defaultOrg.Id,
+                TeamId = defaultTeam.Id,
                 SprintId = sprint1.Id,
                 ParentId = userStory1.Id,
                 Type = "Task",
@@ -143,7 +379,8 @@ public static class DbInitializer
 
             var task2 = new WorkItem
             {
-                TeamId = pilotTeam.Id,
+                OrganizationId = defaultOrg.Id,
+                TeamId = defaultTeam.Id,
                 SprintId = sprint1.Id,
                 ParentId = userStory1.Id,
                 Type = "Task",
@@ -157,7 +394,8 @@ public static class DbInitializer
             // User Story 2 altında 2 Adet Task
             var task3 = new WorkItem
             {
-                TeamId = pilotTeam.Id,
+                OrganizationId = defaultOrg.Id,
+                TeamId = defaultTeam.Id,
                 SprintId = sprint1.Id,
                 ParentId = userStory2.Id,
                 Type = "Task",
@@ -170,7 +408,8 @@ public static class DbInitializer
 
             var task4 = new WorkItem
             {
-                TeamId = pilotTeam.Id,
+                OrganizationId = defaultOrg.Id,
+                TeamId = defaultTeam.Id,
                 SprintId = sprint1.Id,
                 ParentId = userStory2.Id,
                 Type = "Task",

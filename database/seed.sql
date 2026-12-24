@@ -1,23 +1,23 @@
 -- ========================================================
 -- Başlangıç Verileri (Seed Data)
 -- Aşama 1: 4 Farklı Kurumsal Renkli Şirket Ekipleri
--- Aşama 2: Pilot Ekip ("Core Yazılım Ekibi") için Sprint 1 ve Hiyerarşik İş Ağacı
+-- Aşama 2: Core Yazılım Ekibi için Sprint 1 ve Hiyerarşik İş Ağacı
 -- ========================================================
 
 -- Ekipler
-INSERT OR IGNORE INTO "Teams" ("Id", "Name", "Description", "IconColor", "IsPilot", "CreatedAt")
+INSERT OR IGNORE INTO "Teams" ("Id", "Name", "Description", "IconColor", "CreatedAt")
 VALUES
-    (1, 'Core Yazılım Ekibi', 'Şirketin ana yazılım geliştirme süreçlerini yöneten ve ürün altyapısını inşa eden çekirdek ekip.', '#0078D4', 1, CURRENT_TIMESTAMP),
-    (2, 'Ürün ve Arayüz Tasarımı', 'Kullanıcı deneyimi (UX) ve arayüz tasarımı (UI) süreçlerini yürüten ekip.', '#8661C5', 0, CURRENT_TIMESTAMP),
-    (3, 'Veri Bilimi ve Yapay Zeka', 'Veri analizi, makine öğrenimi modelleri ve yapay zeka çözümleri geliştiren ekip.', '#107C10', 0, CURRENT_TIMESTAMP),
-    (4, 'Bulut ve Altyapı Yönetimi', 'Sunucu, ağ ve bulut altyapısının kurulumu, izlenmesi ve optimizasyonundan sorumlu ekip.', '#D83B01', 0, CURRENT_TIMESTAMP);
+    (1, 'Core Yazılım Ekibi', 'Şirketin ana yazılım geliştirme süreçlerini yöneten ve ürün altyapısını inşa eden çekirdek ekip.', '#0078D4', CURRENT_TIMESTAMP),
+    (2, 'Ürün ve Arayüz Tasarımı', 'Kullanıcı deneyimi (UX) ve arayüz tasarımı (UI) süreçlerini yürüten ekip.', '#8661C5', CURRENT_TIMESTAMP),
+    (3, 'Veri Bilimi ve Yapay Zeka', 'Veri analizi, makine öğrenimi modelleri ve yapay zeka çözümleri geliştiren ekip.', '#107C10', CURRENT_TIMESTAMP),
+    (4, 'Bulut ve Altyapı Yönetimi', 'Sunucu, ağ ve bulut altyapısının kurulumu, izlenmesi ve optimizasyonundan sorumlu ekip.', '#D83B01', CURRENT_TIMESTAMP);
 
--- Pilot Ekip için Sprint 1
+-- Örnek Sprint 1
 INSERT OR IGNORE INTO "Sprints" ("Id", "TeamId", "Name", "StartDate", "EndDate", "IsActive")
 VALUES
     (1, 1, 'Sprint 1', datetime('now'), datetime('now', '+14 days'), 1);
 
--- Pilot Ekip için Hiyerarşik WorkItems (Epic -> Feature -> UserStory -> Task)
+-- Örnek Hiyerarşik WorkItems (Epic -> Feature -> UserStory -> Task)
 INSERT OR IGNORE INTO "WorkItems" ("Id", "TeamId", "SprintId", "ParentId", "Type", "Title", "Description", "ExternalDependency", "AcceptanceCriteria", "Status", "CreatedAt")
 VALUES
     -- 1. Epic

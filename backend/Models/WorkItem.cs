@@ -8,6 +8,8 @@ public class WorkItem
 {
     public int Id { get; set; }
 
+    public int OrganizationId { get; set; } = 1;
+
     public int TeamId { get; set; }
 
     /// <summary>
@@ -21,7 +23,7 @@ public class WorkItem
     public int? ParentId { get; set; }
 
     /// <summary>
-    /// "Epic" | "Feature" | "UserStory" | "Task"
+    /// "Epic" | "Feature" | "UserStory" | "Task" | "Bug"
     /// </summary>
     public string Type { get; set; } = "Task";
 
@@ -39,19 +41,36 @@ public class WorkItem
     /// </summary>
     public string? AcceptanceCriteria { get; set; }
 
+    public int? StoryPoints { get; set; }
+
+    public double? EstimatedHours { get; set; }
+
+    /// <summary>
+    /// "Critical" | "High" | "Medium" | "Low"
+    /// </summary>
+    public string Priority { get; set; } = "Medium";
+
     /// <summary>
     /// "New" | "Undone" | "Testing" | "Blocked" | "Closed"
     /// </summary>
     public string Status { get; set; } = "New";
+
+    public int? AssigneeUserId { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     // Navigation Properties
     public Team? Team { get; set; }
 
+    public User? AssigneeUser { get; set; }
+
     public Sprint? Sprint { get; set; }
 
     public WorkItem? Parent { get; set; }
 
     public ICollection<WorkItem> Children { get; set; } = new List<WorkItem>();
+
+    public ICollection<WorkItemComment> Comments { get; set; } = new List<WorkItemComment>();
+
+    public ICollection<WorkItemActivity> Activities { get; set; } = new List<WorkItemActivity>();
 }

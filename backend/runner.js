@@ -48,7 +48,6 @@ function normalizeTeam(row) {
     name: row.Name,
     description: row.Description || '',
     iconColor: row.IconColor || '#0078D4',
-    isPilot: Boolean(row.IsPilot),
     createdAt: row.CreatedAt
   };
 }
@@ -103,7 +102,7 @@ const server = http.createServer(async (req, res) => {
 
     // GET /api/teams
     if (req.method === 'GET' && pathname === '/api/teams') {
-      const rows = db.prepare('SELECT * FROM Teams ORDER BY IsPilot DESC, CreatedAt ASC').all();
+      const rows = db.prepare('SELECT * FROM Teams ORDER BY CreatedAt ASC, Id ASC').all();
       return sendJson(res, 200, rows.map(normalizeTeam));
     }
 
@@ -124,17 +123,16 @@ const server = http.createServer(async (req, res) => {
       const name = (body.name || '').trim();
       const description = (body.description || '').trim();
       const iconColor = (body.iconColor || '#0078D4').trim();
-      const isPilot = body.isPilot ? 1 : 0;
 
       if (!name) {
         return sendJson(res, 400, { message: 'Ekip adı zorunludur.' });
       }
 
       const stmt = db.prepare(`
-        INSERT INTO Teams (Name, Description, IconColor, IsPilot, CreatedAt)
-        VALUES (?, ?, ?, ?, datetime('now'))
+        INSERT INTO Teams (Name, Description, IconColor, CreatedAt)
+        VALUES (?, ?, ?, datetime('now'))
       `);
-      const result = stmt.run(name, description, iconColor, isPilot);
+      const result = stmt.run(name, description, iconColor);
 
       const created = db.prepare('SELECT * FROM Teams WHERE Id = ?').get(result.lastInsertRowid);
       return sendJson(res, 201, normalizeTeam(created));
@@ -152,7 +150,6 @@ const server = http.createServer(async (req, res) => {
       const name = body.name !== undefined ? body.name.trim() : existing.Name;
       const description = body.description !== undefined ? body.description.trim() : existing.Description;
       const iconColor = body.iconColor !== undefined ? body.iconColor.trim() : existing.IconColor;
-      const isPilot = body.isPilot !== undefined ? (body.isPilot ? 1 : 0) : existing.IsPilot;
 
       if (!name) {
         return sendJson(res, 400, { message: 'Ekip adı boş olamaz.' });
@@ -160,10 +157,10 @@ const server = http.createServer(async (req, res) => {
 
       const stmt = db.prepare(`
         UPDATE Teams
-        SET Name = ?, Description = ?, IconColor = ?, IsPilot = ?
+        SET Name = ?, Description = ?, IconColor = ?
         WHERE Id = ?
       `);
-      stmt.run(name, description, iconColor, isPilot, id);
+      stmt.run(name, description, iconColor, id);
 
       const updated = db.prepare('SELECT * FROM Teams WHERE Id = ?').get(id);
       return sendJson(res, 200, normalizeTeam(updated));

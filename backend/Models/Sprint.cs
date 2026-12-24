@@ -7,6 +7,8 @@ public class Sprint
 {
     public int Id { get; set; }
 
+    public int OrganizationId { get; set; } = 1;
+
     public int TeamId { get; set; }
 
     public string Name { get; set; } = string.Empty;
@@ -17,7 +19,13 @@ public class Sprint
 
     public bool IsActive { get; set; } = true;
 
+    public bool IsClosed { get; set; } = false;
+
+    public DateTime? ClosedAt { get; set; }
+
     // Navigation Properties
+    public Organization? Organization { get; set; }
+
     public Team? Team { get; set; }
 
     public ICollection<WorkItem> WorkItems { get; set; } = new List<WorkItem>();

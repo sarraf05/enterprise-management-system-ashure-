@@ -11,8 +11,6 @@ public class CreateTeamDto
     public string Description { get; set; } = string.Empty;
 
     public string IconColor { get; set; } = "#0078D4";
-
-    public bool IsPilot { get; set; } = false;
 }
 
 public class UpdateTeamDto
@@ -23,6 +21,4 @@ public class UpdateTeamDto
     public string? Description { get; set; }
 
     public string? IconColor { get; set; }
-
-    public bool? IsPilot { get; set; }
 }

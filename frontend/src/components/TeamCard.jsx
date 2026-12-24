@@ -3,14 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { IconEdit, IconChevronRight } from './Icons';
 import './TeamCard.css';
 
-export default function TeamCard({ team, onEdit }) {
+export default function TeamCard({ team, onEdit, canEdit = false }) {
   const navigate = useNavigate();
 
   const id = team.id ?? team.Id;
   const name = team.name ?? team.Name;
   const description = team.description ?? team.Description;
   const iconColor = team.iconColor ?? team.IconColor ?? '#0078D4';
-  const isPilot = team.isPilot ?? team.IsPilot;
 
   const handleCardClick = () => {
     navigate(`/teams/${id}`);
@@ -22,7 +21,7 @@ export default function TeamCard({ team, onEdit }) {
   };
 
   return (
-    <div className={`team-card ${isPilot ? 'team-card--pilot' : ''}`} onClick={handleCardClick}>
+    <div className="team-card" onClick={handleCardClick}>
       {/* Üst Renk Vurgusu */}
       <div className="team-card-accent" style={{ backgroundColor: iconColor }} />
 
@@ -34,23 +33,20 @@ export default function TeamCard({ team, onEdit }) {
             <h3 className="team-card-title">{name}</h3>
           </div>
 
-          <div className="team-card-badges">
-            {isPilot && (
-              <span className="pilot-pill" title="Aktif geliştirilen pilot ekip">
-                Pilot Ekip
-              </span>
-            )}
-            <button
-              type="button"
-              className="btn-card-edit"
-              onClick={handleEditClick}
-              title="Ekip bilgilerini düzenle"
-              aria-label="Ekibi düzenle"
-            >
-              <IconEdit width={13} height={13} />
-              <span>Düzenle</span>
-            </button>
-          </div>
+          {canEdit && (
+            <div className="team-card-badges">
+              <button
+                type="button"
+                className="btn-card-edit"
+                onClick={handleEditClick}
+                title="Ekip bilgilerini düzenle"
+                aria-label="Ekibi düzenle"
+              >
+                <IconEdit width={13} height={13} />
+                <span>Düzenle</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Ekip Açıklaması */}

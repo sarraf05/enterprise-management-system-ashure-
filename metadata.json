@@ -1,0 +1,8 @@
+{
+  "name": "ASHURE — Proje Yönetimi",
+  "description": "Kurumsal proje ve sprint yönetim platformu. Ekipler, Backlog hiyerarşisi (Epic, Feature, User Story, Task) ve Sprint yönetimi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

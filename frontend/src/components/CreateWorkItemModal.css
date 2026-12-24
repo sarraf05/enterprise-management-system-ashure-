@@ -25,3 +25,10 @@
   color: #004578;
   font-weight: 600;
 }
+
+.modal-workitem .form-row-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+

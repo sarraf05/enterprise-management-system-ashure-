@@ -16,7 +16,7 @@ Modern yazılım ekipleri için geliştirilmiş; **Azure Boards** disiplinine ve
 
 ## Tamamlanan Fazlar ve Özellikler
 ### Faz 1: Ekipler Panosu (Teams Dashboard)
-* Şirket bünyesindeki departman ve ekiplerin yönetimi, renk kodlu ayrım ve Pilot Ekip (`Core Yazılım Ekibi`) tanımlaması.
+* Şirket bünyesindeki departman ve ekiplerin yönetimi ve renk kodlu ayrım.
 
 ### Faz 2: Backlog Hiyerarşisi ve Sprint Yönetimi
 * **Self-Referencing WorkItem Algoritması:** Tek tabloda kendi kendine bağlanan (`ParentId`) ağaç yapısı ile `Epic -> Feature -> User Story -> Task` hiyerarşisi.

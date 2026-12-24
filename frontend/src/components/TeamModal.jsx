@@ -15,7 +15,6 @@ export default function TeamModal({ isOpen, mode, team, onClose, onSave }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [iconColor, setIconColor] = useState('#0078D4');
-  const [isPilot, setIsPilot] = useState(false);
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -24,12 +23,10 @@ export default function TeamModal({ isOpen, mode, team, onClose, onSave }) {
       setName(team.name ?? team.Name ?? '');
       setDescription(team.description ?? team.Description ?? '');
       setIconColor(team.iconColor ?? team.IconColor ?? '#0078D4');
-      setIsPilot(Boolean(team.isPilot ?? team.IsPilot));
     } else {
       setName('');
       setDescription('');
       setIconColor('#0078D4');
-      setIsPilot(false);
     }
     setError('');
   }, [team, mode, isOpen]);
@@ -51,7 +48,6 @@ export default function TeamModal({ isOpen, mode, team, onClose, onSave }) {
         name: name.trim(),
         description: description.trim(),
         iconColor,
-        isPilot,
       });
       onClose();
     } catch (err) {
@@ -118,20 +114,6 @@ export default function TeamModal({ isOpen, mode, team, onClose, onSave }) {
                 />
               ))}
             </div>
-          </div>
-
-          <div className="form-checkbox-card">
-            <label className="checkbox-label">
-              <input
-                type="checkbox"
-                checked={isPilot}
-                onChange={(e) => setIsPilot(e.target.checked)}
-              />
-              <div className="checkbox-text">
-                <strong>Pilot Ekip Olarak İşaretle</strong>
-                <p>Aktif üzerinde çalışılan ana odak ekibi olarak en üstte gösterilir.</p>
-              </div>
-            </label>
           </div>
 
           <div className="modal-footer">
