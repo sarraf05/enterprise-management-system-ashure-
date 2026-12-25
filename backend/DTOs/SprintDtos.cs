@@ -16,6 +16,8 @@ public class CreateSprintDto
     public DateTime? EndDate { get; set; }
 
     public bool IsActive { get; set; } = true;
+
+    public List<InlineDependencyDto>? Dependencies { get; set; }
 }
 
 public class UpdateSprintDto

@@ -168,6 +168,17 @@
   color: #64748B;
 }
 
+.landing-trust-link {
+  color: #0078D4;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.landing-trust-link:hover {
+  color: #005A9E;
+  text-decoration: underline;
+}
+
 /* Sağ taraftaki sade hiyerarşi önizleme kartı */
 .landing-preview {
   background: #FFFFFF;

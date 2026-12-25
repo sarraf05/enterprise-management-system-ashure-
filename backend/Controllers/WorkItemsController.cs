@@ -46,8 +46,8 @@ public class WorkItemsController : ControllerBase
             .ToListAsync();
 
         var unresolvedCounts = await _context.WorkItemDependencies.AsNoTracking()
-            .Where(d => d.OrganizationId == user.OrganizationId && d.SourceTeamId == teamId && d.Status != "Resolved")
-            .GroupBy(d => d.SourceWorkItemId)
+            .Where(d => d.OrganizationId == user.OrganizationId && d.SourceTeamId == teamId && d.SourceWorkItemId.HasValue && d.Status != "Resolved")
+            .GroupBy(d => d.SourceWorkItemId!.Value)
             .Select(g => new { WorkItemId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.WorkItemId, x => x.Count);
 
@@ -152,10 +152,17 @@ public class WorkItemsController : ControllerBase
             assigneeUserId = assignee.Id;
         }
 
+        await using var tx = await _context.Database.BeginTransactionAsync();
+        var maxSeq = await _context.WorkItems
+            .Where(w => w.OrganizationId == user.OrganizationId && w.TeamId == dto.TeamId && w.Type == dto.Type)
+            .Select(w => (int?)w.SequenceNumber)
+            .MaxAsync() ?? 0;
+
         var workItem = new WorkItem
         {
             OrganizationId = user.OrganizationId,
             TeamId = dto.TeamId,
+            SequenceNumber = maxSeq + 1,
             SprintId = dto.SprintId,
             ParentId = dto.ParentId,
             Type = dto.Type,
@@ -174,21 +181,54 @@ public class WorkItemsController : ControllerBase
         _context.WorkItems.Add(workItem);
         await _context.SaveChangesAsync();
 
+        var createdDepCount = 0;
+        if (dto.Dependencies != null && dto.Dependencies.Count > 0)
+        {
+            if (user.Role == "Member" && !AuthSecurityService.MapPermissions(user).CanManageDependencies)
+                return StatusCode(403, new { message = "Birimler arası bağımlılık ekleme yetkiniz bulunmamaktadır." });
+
+            foreach (var depDto in dto.Dependencies)
+            {
+                if (depDto.TargetTeamId == dto.TeamId)
+                    return BadRequest(new { message = "Bağımlılık aynı ekibe değil farklı bir birime tanımlanmalıdır." });
+                if (string.IsNullOrWhiteSpace(depDto.Description))
+                    return BadRequest(new { message = "Lütfen ihtiyaç açıklamasını giriniz." });
+                var targetExists = await _context.Teams.AnyAsync(t => t.Id == depDto.TargetTeamId && t.OrganizationId == user.OrganizationId);
+                if (!targetExists)
+                    return NotFound(new { message = "Seçilen hedef birim organizasyonunuzda bulunamadı." });
+
+                _context.WorkItemDependencies.Add(new WorkItemDependency
+                {
+                    OrganizationId = user.OrganizationId,
+                    SourceWorkItemId = workItem.Id,
+                    SourceSprintId = dto.SprintId,
+                    SourceTeamId = dto.TeamId,
+                    TargetTeamId = depDto.TargetTeamId,
+                    Description = depDto.Description.Trim(),
+                    Status = "Pending",
+                    CreatedAt = DateTime.UtcNow
+                });
+                createdDepCount++;
+            }
+            await _context.SaveChangesAsync();
+        }
+
         _context.WorkItemActivities.Add(new WorkItemActivity
         {
             WorkItemId = workItem.Id,
             Action = "Created",
             FieldName = "WorkItem",
             OldValue = null,
-            NewValue = $"{workItem.Type} oluşturuldu ({workItem.Status}, {workItem.Priority})",
+            NewValue = $"{FormatDisplayCode(workItem)} oluşturuldu ({workItem.Status}, {workItem.Priority})",
             CreatedAt = DateTime.UtcNow
         });
         await _context.SaveChangesAsync();
+        await tx.CommitAsync();
 
-        _logger.LogInformation("Yeni iş öğesi eklendi: [{Type}] {Title} (ID: {Id}, OrgId: {OrgId})",
-            workItem.Type, workItem.Title, workItem.Id, user.OrganizationId);
+        _logger.LogInformation("Yeni iş öğesi eklendi: [{Type}] {Title} (ID: {Id}, Seq: {Seq}, OrgId: {OrgId})",
+            workItem.Type, workItem.Title, workItem.Id, workItem.SequenceNumber, user.OrganizationId);
 
-        return StatusCode(201, workItem);
+        return StatusCode(201, MapWorkItemResponse(workItem, createdDepCount));
     }
 
     /// <summary>
@@ -265,9 +305,9 @@ public class WorkItemsController : ControllerBase
                     d.Status != "Resolved");
                 if (unresolvedCount > 0)
                 {
-                    return BadRequest(new
+                    return Conflict(new
                     {
-                        message = $"Bu User Story üzerinde henüz çözülmemiş {unresolvedCount} dış bağımlılık bulunduğundan kapatılamaz. İlgili hedef ekibin bağımlılığı 'Çözüldü' olarak işaretlemesi gerekiyor."
+                        message = "Bu kullanıcı hikayesi, ilişkili dış birim bağımlılıkları onaylanıp tamamlanmadığı sürece kapatılamaz."
                     });
                 }
             }
@@ -530,11 +570,21 @@ public class WorkItemsController : ControllerBase
         return Ok(activities);
     }
 
+    private static string FormatDisplayCode(WorkItem w)
+    {
+        var prefix = w.Type == "UserStory" ? "Story" : w.Type;
+        var seq = w.SequenceNumber > 0 ? w.SequenceNumber : w.Id;
+        return $"{prefix} #{seq}";
+    }
+
     private static object MapWorkItemResponse(WorkItem w, int unresolvedDependencyCount)
     {
+        var seq = w.SequenceNumber > 0 ? w.SequenceNumber : w.Id;
         return new
         {
             id = w.Id,
+            sequenceNumber = seq,
+            displayCode = FormatDisplayCode(w),
             organizationId = w.OrganizationId,
             teamId = w.TeamId,
             sprintId = w.SprintId,

@@ -31,7 +31,7 @@ const FEATURES = [
     icon: IconShield,
     title: 'Rol Bazlı Güvenlik',
     description:
-      'Patron, Takım Lideri ve Ekip Üyesi rolleriyle şirket içi erişim ve iş öğesi yetkilerini güvenle kontrol edin.',
+      'Yönetici (Admin), Takım Lideri ve Ekip Üyesi rolleriyle şirket içi erişim ve iş öğesi yetkilerini güvenle kontrol edin.',
   },
   {
     icon: IconLink,
@@ -100,7 +100,11 @@ export default function LandingPage() {
             <div className="landing-trust-line">
               <IconShield width={15} height={15} style={{ color: '#0078D4', flexShrink: 0 }} />
               <span>
-                Çalışan hesapları dışarıdan kayıtla açılmaz; şirketinizin Patron veya Takım Lideri tarafından tanımlanır.
+                Mevcut bir ekibe katılmak için yöneticinizin sağladığı bilgilerle{' '}
+                <Link to="/login" className="landing-trust-link">
+                  Giriş Yapın
+                </Link>
+                .
               </span>
             </div>
           </div>
@@ -168,7 +172,7 @@ export default function LandingPage() {
           <div>
             <h2>Şirketinize özel çalışma alanınızı hemen başlatın</h2>
             <p>
-              Yeni bir organizasyon oluşturarak Patron hesabınızı açın; ekiplerinizi ve takım üyelerinizi içeriden yönetin.
+              Yeni bir çalışma alanı oluşturarak yönetici hesabınızı açın; ekiplerinizi ve takım üyelerinizi içeriden yönetin.
             </p>
           </div>
           <div className="landing-callout-actions">
@@ -176,7 +180,7 @@ export default function LandingPage() {
               Giriş Yap
             </Link>
             <Link to="/register" className="landing-btn landing-btn--primary">
-              Şirket Oluştur
+              Kaydol
             </Link>
           </div>
         </section>

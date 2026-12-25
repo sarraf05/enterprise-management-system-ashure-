@@ -1,6 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { dependenciesApi } from '../services/api';
+import WideModal from './WideModal';
+import { getDisplayCode } from '../utils/hierarchy';
+import { MAX_DEPENDENCY_DESC_LENGTH, getCharCounterClass } from './DependencyLinesEditor';
 import {
   IconLink,
   IconPlus,
@@ -8,15 +11,20 @@ import {
   IconCheck,
   IconArrowRight,
   IconLock,
+  IconInfo,
+  IconCalendar,
 } from './Icons';
 import './DependenciesView.css';
 
 const DEP_STATUS_LABELS = {
-  Pending: 'Bekliyor',
-  InProgress: 'Devam Ediyor',
-  Resolved: 'Çözüldü',
+  Pending: 'Onay Bekliyor',
+  InProgress: 'İşlemde',
+  Resolved: 'Tamamlandı',
   Rejected: 'Reddedildi',
 };
+
+const FORMAL_FORBIDDEN_MSG =
+  'Bu bağımlılığı güncelleme yetkiniz bulunmamaktadır. İşlem yalnızca hedef birim yetkilisi veya organizasyon yöneticisi tarafından gerçekleştirilebilir.';
 
 function formatDate(dateStr) {
   if (!dateStr) return '';
@@ -47,11 +55,12 @@ export default function DependenciesView({
 }) {
   const { user, isPatron, isLeader, hasPermission } = useAuth();
   const [subTab, setSubTab] = useState('incoming');
-  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
 
   const [sourceWorkItemId, setSourceWorkItemId] = useState('');
   const [targetTeamId, setTargetTeamId] = useState('');
   const [description, setDescription] = useState('');
+  const [modalError, setModalError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [updatingId, setUpdatingId] = useState(null);
   const [localError, setLocalError] = useState(null);
@@ -84,8 +93,18 @@ export default function DependenciesView({
     return list.filter((t) => Number(t.id) !== Number(teamId));
   }, [teamsDirectory, teamId]);
 
+  const openCreateModal = () => {
+    setSourceWorkItemId('');
+    setTargetTeamId('');
+    setDescription('');
+    setModalError('');
+    setLocalError(null);
+    setShowCreateModal(true);
+  };
+
   const handleCreate = async (e) => {
     e.preventDefault();
+    setModalError('');
     setLocalError(null);
     setLocalSuccess(null);
 
@@ -94,15 +113,19 @@ export default function DependenciesView({
     const trimmedDesc = description.trim();
 
     if (!parsedWorkItemId) {
-      setLocalError('Lütfen bir User Story seçin.');
+      setModalError('Lütfen kaynak kullanıcı hikayesini seçiniz.');
       return;
     }
     if (!parsedTargetTeamId) {
-      setLocalError('Lütfen hedef ekip seçin.');
+      setModalError('Lütfen hedef birimi seçiniz.');
       return;
     }
-    if (trimmedDesc.length < 2 || trimmedDesc.length > 1000) {
-      setLocalError('Açıklama 2 ile 1000 karakter arasında olmalıdır.');
+    if (!trimmedDesc) {
+      setModalError('Lütfen ihtiyaç açıklamasını giriniz.');
+      return;
+    }
+    if (trimmedDesc.length > MAX_DEPENDENCY_DESC_LENGTH) {
+      setModalError(`İhtiyaç açıklaması en fazla ${MAX_DEPENDENCY_DESC_LENGTH} karakter olabilir.`);
       return;
     }
 
@@ -115,9 +138,9 @@ export default function DependenciesView({
       setDescription('');
       setSourceWorkItemId('');
       setTargetTeamId('');
-      setShowCreateForm(false);
+      setShowCreateModal(false);
       setSubTab('outgoing');
-      setLocalSuccess('Bağımlılık talebi hedef ekibe iletildi.');
+      setLocalSuccess('Bağımlılık talebi hedef birime iletilmiştir.');
       if (onDependencyChanged && created) {
         onDependencyChanged(
           created.sourceWorkItemId,
@@ -126,21 +149,24 @@ export default function DependenciesView({
       }
       if (onRefresh) await onRefresh();
     } catch (err) {
-      setLocalError(err?.message || 'Bağımlılık oluşturulamadı.');
+      setModalError(err?.message || 'Bağımlılık kaydı oluşturulamadı.');
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleStatusChange = async (dep, newStatus) => {
-    if (!canResolveDependency(dep)) return;
+    if (!canResolveDependency(dep)) {
+      setLocalError(FORMAL_FORBIDDEN_MSG);
+      return;
+    }
     setLocalError(null);
     setLocalSuccess(null);
     try {
       setUpdatingId(dep.id);
       const updated = await dependenciesApi.updateStatus(dep.id, newStatus);
       setLocalSuccess(`Bağımlılık durumu güncellendi: ${DEP_STATUS_LABELS[newStatus] || newStatus}`);
-      if (onDependencyChanged && updated) {
+      if (onDependencyChanged && updated && updated.sourceWorkItemId) {
         onDependencyChanged(
           updated.sourceWorkItemId,
           Number(updated.sourceWorkItemUnresolvedCount ?? 0)
@@ -152,6 +178,24 @@ export default function DependenciesView({
     } finally {
       setUpdatingId(null);
     }
+  };
+
+  const formatDepSourceLabel = (dep) => {
+    if (dep.sourceWorkItemId) {
+      const code =
+        dep.sourceWorkItemDisplayCode ||
+        (dep.sourceWorkItemSequenceNumber
+          ? `Story #${dep.sourceWorkItemSequenceNumber}`
+          : `Story #${dep.sourceWorkItemId}`);
+      return `${code} · ${dep.sourceWorkItemTitle || ''}`;
+    }
+    if (dep.sourceSprintName) {
+      return `Sprint: ${dep.sourceSprintName}`;
+    }
+    if (dep.sourceSprintId) {
+      return `Sprint #${dep.sourceSprintId}`;
+    }
+    return 'Genel Bağımlılık';
   };
 
   const activeList = subTab === 'incoming' ? incoming : outgoing;
@@ -172,7 +216,7 @@ export default function DependenciesView({
         <div>
           <h2 className="dv-title">Birimler Arası Bağımlılıklar</h2>
           <p className="dv-subtitle">
-            Çözülmemiş giden bağımlılığı olan User Story kayıtları, hedef ekip onaylayana kadar kapatılamaz.
+            Birimler arasındaki onay ve teslimat süreçlerinin kurumsal takip ekranı
           </p>
         </div>
 
@@ -180,15 +224,20 @@ export default function DependenciesView({
           <button
             type="button"
             className="dv-btn-primary"
-            onClick={() => {
-              setShowCreateForm((v) => !v);
-              setLocalError(null);
-            }}
+            onClick={openCreateModal}
           >
             <IconPlus width={15} height={15} />
-            <span>{showCreateForm ? 'Formu Kapat' : 'Yeni Bağımlılık Ekle'}</span>
+            <span>Yeni Bağımlılık Ekle</span>
           </button>
         )}
+      </div>
+
+      {/* Resmi Kurumsal Bilgi Bandı */}
+      <div className="dv-info-banner">
+        <IconInfo width={16} height={16} />
+        <span>
+          Birimler arası bağımlılıklar, ilgili hedef birimin onayı ile sonuçlandırılır. Bekleyen bağımlılıkları bulunan iş öğeleri kapatılamaz ve dönem tamamlama hesabına dahil edilmez.
+        </span>
       </div>
 
       {/* Geri Bildirim Mesajları */}
@@ -206,71 +255,25 @@ export default function DependenciesView({
         </div>
       )}
 
-      {/* Bağımlılık Oluşturma Formu */}
-      {showCreateForm && canCreate && (
-        <form className="dv-form-card" onSubmit={handleCreate}>
-          <div className="dv-form-grid">
-            <label className="dv-field">
-              <span>Kaynak User Story</span>
-              <select
-                value={sourceWorkItemId}
-                onChange={(e) => setSourceWorkItemId(e.target.value)}
-                required
-              >
-                <option value="">Açık User Story seçin...</option>
-                {selectableStories.map((story) => (
-                  <option key={story.id} value={story.id}>
-                    #{story.id} · {story.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="dv-field">
-              <span>Hedef Ekip</span>
-              <select
-                value={targetTeamId}
-                onChange={(e) => setTargetTeamId(e.target.value)}
-                required
-              >
-                <option value="">Destek beklenecek ekip...</option>
-                {targetTeams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <label className="dv-field">
-            <span>İhtiyaç Açıklaması (2-1000 karakter)</span>
-            <textarea
-              rows={3}
-              maxLength={1000}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Hedef ekipten beklenen teslimat, API sözleşmesi veya onay detayını yazın..."
-              required
-            />
-          </label>
-
-          {selectableStories.length === 0 && (
-            <p className="dv-form-hint">
-              Bağımlılık eklemek için bu ekipte en az bir açık User Story bulunmalıdır.
-            </p>
-          )}
-          {targetTeams.length === 0 && (
-            <p className="dv-form-hint">
-              Bağımlılık tanımlamak için şirketinizde başka bir ekip bulunmalıdır.
-            </p>
-          )}
-
-          <div className="dv-form-actions">
+      {/* Bağımlılık Oluşturma Modalı (WideModal) */}
+      <WideModal
+        isOpen={showCreateModal && canCreate}
+        title="Yeni Birimler Arası Bağımlılık"
+        subtitle="Kaynak kullanıcı hikayesini ve destek beklenecek hedef birimi seçerek resmi bağımlılık talebi oluşturunuz."
+        icon={
+          <span className="dv-modal-icon">
+            <IconLink width={17} height={17} />
+          </span>
+        }
+        error={modalError}
+        onClose={() => setShowCreateModal(false)}
+        onSubmit={handleCreate}
+        footer={
+          <>
             <button
               type="button"
               className="dv-btn-secondary"
-              onClick={() => setShowCreateForm(false)}
+              onClick={() => setShowCreateModal(false)}
               disabled={submitting}
             >
               Vazgeç
@@ -280,11 +283,81 @@ export default function DependenciesView({
               className="dv-btn-primary"
               disabled={submitting || selectableStories.length === 0 || targetTeams.length === 0}
             >
-              {submitting ? 'Gönderiliyor...' : 'Bağımlılık Oluştur'}
+              {submitting ? 'Gönderiliyor...' : 'Bağımlılık Talebi Oluştur'}
             </button>
+          </>
+        }
+      >
+        <div className="wide-modal-grid">
+          <div className="wide-modal-col">
+            <div className="form-group">
+              <label htmlFor="dv-source-story">Kaynak User Story *</label>
+              <select
+                id="dv-source-story"
+                value={sourceWorkItemId}
+                onChange={(e) => setSourceWorkItemId(e.target.value)}
+                required
+              >
+                <option value="">Açık kullanıcı hikayesi seçiniz...</option>
+                {selectableStories.map((story) => (
+                  <option key={story.id} value={story.id}>
+                    {getDisplayCode(story)} · {story.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="dv-target-team">Hedef Birim *</label>
+              <select
+                id="dv-target-team"
+                value={targetTeamId}
+                onChange={(e) => setTargetTeamId(e.target.value)}
+                required
+              >
+                <option value="">Destek beklenecek birim seçiniz...</option>
+                {targetTeams.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {selectableStories.length === 0 && (
+              <p className="dv-form-hint">
+                Bağımlılık eklemek için bu birimde en az bir açık User Story bulunmalıdır.
+              </p>
+            )}
+            {targetTeams.length === 0 && (
+              <p className="dv-form-hint">
+                Bağımlılık tanımlamak için organizasyonunuzda başka bir birim bulunmalıdır.
+              </p>
+            )}
           </div>
-        </form>
-      )}
+
+          <div className="wide-modal-col">
+            <div className="form-group">
+              <label htmlFor="dv-description">İhtiyaç Açıklaması *</label>
+              <textarea
+                id="dv-description"
+                rows={6}
+                maxLength={MAX_DEPENDENCY_DESC_LENGTH}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Hedef birimden beklenen teslimat, API sözleşmesi veya onay detayını yazınız..."
+                required
+              />
+              <div className="dv-counter-row">
+                <span className="dv-counter-hint">Açıklama alanı zorunludur ve boş bırakılamaz.</span>
+                <span className={getCharCounterClass(description.length)}>
+                  {description.length} / {MAX_DEPENDENCY_DESC_LENGTH}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </WideModal>
 
       {/* Alt Sekmeler */}
       <div className="dv-subtabs">
@@ -293,7 +366,7 @@ export default function DependenciesView({
           className={`dv-subtab ${subTab === 'incoming' ? 'active' : ''}`}
           onClick={() => setSubTab('incoming')}
         >
-          <span>Bize Bağlı İşler (Gelen)</span>
+          <span>Bize Yöneltilen Talepler (Gelen)</span>
           <span className="dv-counter">{incoming.length}</span>
         </button>
         <button
@@ -301,7 +374,7 @@ export default function DependenciesView({
           className={`dv-subtab ${subTab === 'outgoing' ? 'active' : ''}`}
           onClick={() => setSubTab('outgoing')}
         >
-          <span>Bizim Beklediklerimiz (Giden)</span>
+          <span>Diğer Birimlerden Beklenenler (Giden)</span>
           <span className="dv-counter">{outgoing.length}</span>
         </button>
       </div>
@@ -312,13 +385,13 @@ export default function DependenciesView({
           <IconLink width={34} height={34} />
           <h3>
             {subTab === 'incoming'
-              ? 'Ekibinizden Beklenen Bağımlılık Yok'
-              : 'Giden Bağımlılık Kaydı Yok'}
+              ? 'Biriminize yöneltilmiş aktif bir bağımlılık talebi bulunmamaktadır.'
+              : 'Diğer birimlerden beklenen aktif bir bağımlılık kaydı bulunmamaktadır.'}
           </h3>
           <p>
             {subTab === 'incoming'
-              ? 'Diğer ekipler bu ekipten bir teslimat veya onay talep ettiğinde burada listelenir.'
-              : 'Ekibinizin başka ekiplerden beklediği işleri "Yeni Bağımlılık Ekle" ile kaydedebilirsiniz.'}
+              ? 'Diğer birimler biriminizden onay veya teslimat talep ettiğinde bu alanda listelenecektir.'
+              : 'Yeni bir bağımlılık kaydı oluşturmak için sağ üstteki "Yeni Bağımlılık Ekle" butonunu kullanabilirsiniz.'}
           </p>
         </div>
       ) : (
@@ -327,6 +400,7 @@ export default function DependenciesView({
             const resolvable = canResolveDependency(dep);
             const isResolved = dep.status === 'Resolved';
             const statusClass = String(dep.status || 'Pending').toLowerCase();
+            const isStoryDep = Boolean(dep.sourceWorkItemId);
             return (
               <div key={dep.id} className={`dv-card status-${statusClass}`}>
                 <div className="dv-card-top">
@@ -356,17 +430,18 @@ export default function DependenciesView({
 
                 <div className="dv-card-body">
                   <div className="dv-story-ref">
-                    {subTab === 'outgoing' && onSelectWorkItem ? (
+                    {isStoryDep && subTab === 'outgoing' && onSelectWorkItem ? (
                       <button
                         type="button"
                         className="dv-story-link"
                         onClick={() => onSelectWorkItem(dep.sourceWorkItemId)}
                       >
-                        #{dep.sourceWorkItemId} · {dep.sourceWorkItemTitle}
+                        {formatDepSourceLabel(dep)}
                       </button>
                     ) : (
                       <span className="dv-story-plain">
-                        #{dep.sourceWorkItemId} · {dep.sourceWorkItemTitle}
+                        {!isStoryDep && <IconCalendar width={13} height={13} style={{ marginRight: 5, verticalAlign: 'middle' }} />}
+                        {formatDepSourceLabel(dep)}
                       </span>
                     )}
                   </div>
@@ -375,10 +450,10 @@ export default function DependenciesView({
 
                 <div className="dv-card-footer">
                   <div className="dv-meta">
-                    <span>Oluşturuldu: {formatDate(dep.createdAt)}</span>
+                    <span>Oluşturulma: {formatDate(dep.createdAt)}</span>
                     {dep.resolvedAt && (
                       <span>
-                        · Çözüldü: {formatDate(dep.resolvedAt)}
+                        · Tamamlanma: {formatDate(dep.resolvedAt)}
                         {(dep.resolvedByName || dep.resolvedByUserName)
                           ? ` (${dep.resolvedByName || dep.resolvedByUserName})`
                           : ''}
@@ -395,9 +470,9 @@ export default function DependenciesView({
                         disabled={updatingId === dep.id}
                         onChange={(e) => handleStatusChange(dep, e.target.value)}
                       >
-                        <option value="Pending">Bekliyor</option>
-                        <option value="InProgress">Devam Ediyor</option>
-                        <option value="Resolved">Çözüldü</option>
+                        <option value="Pending">Onay Bekliyor</option>
+                        <option value="InProgress">İşlemde</option>
+                        <option value="Resolved">Tamamlandı</option>
                         <option value="Rejected">Reddedildi</option>
                       </select>
                       {!isResolved && (
@@ -408,14 +483,14 @@ export default function DependenciesView({
                           onClick={() => handleStatusChange(dep, 'Resolved')}
                         >
                           <IconCheck width={13} height={13} />
-                          <span>Çözüldü Yap</span>
+                          <span>Tamamlandı İşaretle</span>
                         </button>
                       )}
                     </div>
                   ) : (
                     !isResolved && (
                       <span className="dv-readonly-note">
-                        Yalnızca hedef ekip yetkilisi veya Patron güncelleyebilir
+                        {FORMAL_FORBIDDEN_MSG}
                       </span>
                     )
                   )}

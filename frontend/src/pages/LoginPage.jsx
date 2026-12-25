@@ -106,7 +106,7 @@ export default function LoginPage() {
         <div className="auth-footer-note">
           <IconShield width={15} height={15} style={{ flexShrink: 0, color: '#0078D4', marginTop: 1 }} />
           <span>
-            Çalışan ve lider hesapları yalnızca şirketinizin Patron veya Takım Lideri tarafından oluşturulur.
+            Mevcut bir ekibe katılmak için yöneticinizin sağladığı bilgilerle giriş yapabilirsiniz. Ekip ve lider hesapları yalnızca organizasyon yöneticisi veya takım lideri tarafından tanımlanır.
           </span>
         </div>
       </div>

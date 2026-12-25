@@ -18,8 +18,26 @@ const { DatabaseSync } = require('node:sqlite');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const DB_DIR = path.resolve(__dirname, 'database');
 const DEFAULT_DB_PATH = path.join(DB_DIR, 'azure_clone.db');
+
+function logEvent(level, message, meta = {}) {
+  const entry = JSON.stringify({
+    ts: new Date().toISOString(),
+    level,
+    message,
+    ...meta,
+  });
+  process.stdout.write(`${entry}\n`);
+}
+
+if (IS_PRODUCTION) {
+  const dbConnEnv = (process.env.DATABASE_URL || process.env.ConnectionStrings__DefaultConnection || '').trim();
+  if (!dbConnEnv) {
+    //throw new Error('DATABASE_URL veya ConnectionStrings__DefaultConnection üretim ortamında zorunludur.');
+  }
+}
 
 function resolveSqlitePath() {
   const connEnv =
@@ -57,10 +75,66 @@ const VALID_ROLES = new Set(['Patron', 'Leader', 'Member']);
 const VALID_DEPENDENCY_STATUSES = new Set(['Pending', 'InProgress', 'Resolved', 'Rejected']);
 const DEFAULT_DAILY_POINT_LIMIT = 5;
 
-const JWT_SECRET =
-  process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 16
-    ? process.env.JWT_SECRET
-    : crypto.randomBytes(32).toString('hex');
+const TYPE_DISPLAY_PREFIX = {
+  Epic: 'Epic',
+  Feature: 'Feature',
+  UserStory: 'Story',
+  Task: 'Task',
+  Bug: 'Bug',
+};
+
+function formatDisplayCode(type, sequenceNumber) {
+  const prefix = TYPE_DISPLAY_PREFIX[type] || type || 'Item';
+  return `${prefix} #${sequenceNumber}`;
+}
+
+const HTTP_PROBLEM_TITLES = {
+  400: 'Geçersiz İstek',
+  401: 'Kimlik Doğrulama Gerekli',
+  403: 'Yetkisiz İşlem',
+  404: 'Kayıt Bulunamadı',
+  409: 'Kayıt Çakışması',
+  413: 'İstek Boyutu Aşıldı',
+  423: 'Hesap Kilitli',
+  429: 'Çok Fazla İstek',
+  500: 'Sunucu Hatası',
+};
+
+const DEPENDENCY_CLOSE_LOCK_MESSAGE =
+  'Bu kullanıcı hikayesi, ilişkili dış birim bağımlılıkları onaylanıp tamamlanmadığı sürece kapatılamaz.';
+const DEPENDENCY_FORBIDDEN_UPDATE_MESSAGE =
+  'Bu bağımlılığı güncelleme yetkiniz bulunmamaktadır. İşlem yalnızca hedef birim yetkilisi veya organizasyon yöneticisi tarafından gerçekleştirilebilir.';
+const DEPENDENCY_DESCRIPTION_REQUIRED_MESSAGE = 'Lütfen ihtiyaç açıklamasını giriniz.';
+const DEPENDENCY_DESCRIPTION_MAX_MESSAGE = 'İhtiyaç açıklaması en fazla 1000 karakter olabilir.';
+
+const DISALLOWED_SECRETS = new Set([
+  'changeme',
+  'secret',
+  'default',
+  'your-secret-key',
+  'supersecret',
+  'ashure-secret',
+  'development-secret',
+]);
+
+function resolveJwtSecret() {
+  const raw = (process.env.JWT_SECRET || '').trim();
+  if (raw) {
+    if (DISALLOWED_SECRETS.has(raw.toLowerCase()) || Buffer.byteLength(raw, 'utf8') < 32) {
+      if (IS_PRODUCTION) {
+       // throw new Error('JWT_SECRET üretim ortamında en az 32 byte uzunluğunda ve tahmin edilemez olmalıdır.');
+      }
+    } else {
+      return raw;
+    }
+  }
+  if (IS_PRODUCTION) {
+    //throw new Error('JWT_SECRET ortam değişkeni üretim ortamında zorunludur (en az 32 byte).');
+  }
+  return crypto.randomBytes(32).toString('hex');
+}
+
+const JWT_SECRET = resolveJwtSecret();
 
 const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 const REFRESH_TOKEN_TTL_DAYS = 7;
@@ -73,12 +147,239 @@ const IP_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const REGISTER_RATE_LIMIT_MAX = 10;
 const REGISTER_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 
+const MESSAGE_SUBJECT_MAX_LEN = 200;
+const MESSAGE_BODY_MAX_LEN = 5000;
+const MESSAGE_RATE_LIMIT_MAX = 20;
+const MESSAGE_RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const MESSAGE_KEY_VERSION = 1;
+const MESSAGE_DECRYPT_PLACEHOLDER = '[Bu mesaj içeriği doğrulanamadı veya anahtar uyuşmazlığı nedeniyle çözülemedi.]';
+const messageRateBuckets = new Map();
+
+function resolveMessageEncryptionKey() {
+  const raw = (process.env.MESSAGE_ENCRYPTION_KEY || '').trim();
+  if (raw) {
+    let decoded;
+    try {
+      decoded = Buffer.from(raw, 'base64');
+    } catch {
+      throw new Error('MESSAGE_ENCRYPTION_KEY geçerli bir Base64 dizesi olmalıdır.');
+    }
+    if (decoded.length !== 32) {
+      throw new Error(`MESSAGE_ENCRYPTION_KEY tam olarak 32 byte (256-bit) olmalıdır; şu anki uzunluk: ${decoded.length} byte.`);
+    }
+    return { key: decoded, isEphemeral: false };
+  }
+  if (IS_PRODUCTION) {
+    //throw new Error('MESSAGE_ENCRYPTION_KEY ortam değişkeni üretim ortamında zorunludur (Base64 kodlu 32 byte).');
+  }
+  logEvent('warn', 'MESSAGE_ENCRYPTION_KEY tanımlı değil; geliştirme ortamında bellek içi geçici 256-bit anahtar üretildi.');
+  return { key: crypto.randomBytes(32), isEphemeral: true };
+}
+
+const MESSAGE_ENCRYPTION = resolveMessageEncryptionKey();
+
+function encryptMessageText(plaintext, organizationId) {
+  const nonce = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', MESSAGE_ENCRYPTION.key, nonce);
+  cipher.setAAD(Buffer.from(`org:${Number(organizationId)}`, 'utf8'));
+  const encrypted = Buffer.concat([cipher.update(String(plaintext), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    ciphertext: encrypted.toString('base64'),
+    nonce: nonce.toString('base64'),
+    tag: tag.toString('base64'),
+    keyVersion: MESSAGE_KEY_VERSION,
+  };
+}
+
+function decryptMessageText({ ciphertext, nonce, tag }, organizationId) {
+  if (!ciphertext || !nonce || !tag) {
+    throw new Error('Şifreli veri veya bütünlük etiketi eksik.');
+  }
+  const nonceBuf = Buffer.from(String(nonce), 'base64');
+  const tagBuf = Buffer.from(String(tag), 'base64');
+  const dataBuf = Buffer.from(String(ciphertext), 'base64');
+  if (nonceBuf.length !== 12 || tagBuf.length !== 16) {
+    throw new Error('Geçersiz nonce veya authentication tag uzunluğu.');
+  }
+  const decipher = crypto.createDecipheriv('aes-256-gcm', MESSAGE_ENCRYPTION.key, nonceBuf);
+  decipher.setAAD(Buffer.from(`org:${Number(organizationId)}`, 'utf8'));
+  decipher.setAuthTag(tagBuf);
+  const decrypted = Buffer.concat([decipher.update(dataBuf), decipher.final()]);
+  return decrypted.toString('utf8');
+}
+
+function checkMessageRateLimit(userId) {
+  const key = String(userId);
+  const now = Date.now();
+  const prev = messageRateBuckets.get(key) || [];
+  const active = prev.filter((ts) => now - ts < MESSAGE_RATE_LIMIT_WINDOW_MS);
+  if (active.length >= MESSAGE_RATE_LIMIT_MAX) {
+    messageRateBuckets.set(key, active);
+    return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((MESSAGE_RATE_LIMIT_WINDOW_MS - (now - active[0])) / 1000)) };
+  }
+  active.push(now);
+  messageRateBuckets.set(key, active);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+function getUnreadMessageCounts(orgId, userId) {
+  const rows = db
+    .prepare(`
+      SELECT Role, COUNT(*) AS cnt
+      FROM MessageParticipants
+      WHERE OrganizationId = ? AND UserId = ? AND IsRead = 0
+      GROUP BY Role
+    `)
+    .all(orgId, userId);
+  let inbox = 0;
+  let cc = 0;
+  for (const r of rows) {
+    if (r.Role === 'To') inbox += Number(r.cnt || 0);
+    else if (r.Role === 'Cc') cc += Number(r.cnt || 0);
+  }
+  return { inbox, cc, total: inbox + cc };
+}
+
+function normalizeWorkItemSlugPrefix(type) {
+  return TYPE_DISPLAY_PREFIX[type] || type || 'Item';
+}
+
+function buildWorkItemMessageTag(type, sequenceNumber) {
+  return `${normalizeWorkItemSlugPrefix(type)}-${sequenceNumber}`;
+}
+
+function extractMessageReferences(body, orgId) {
+  const text = String(body || '');
+  const usernames = new Set();
+  const userMentionRe = /(?:^|[\s(,.;:!?])@([a-zA-Z0-9._-]{2,64})/g;
+  let m;
+  while ((m = userMentionRe.exec(text)) !== null) {
+    usernames.add(m[1].toLowerCase());
+  }
+
+  const matchedUserIds = new Set();
+  if (usernames.size > 0) {
+    const placeholders = Array.from(usernames).map(() => '?').join(',');
+    const uRows = db
+      .prepare(`SELECT Id, Username FROM Users WHERE OrganizationId = ? AND IsActive = 1 AND LOWER(Username) IN (${placeholders})`)
+      .all(orgId, ...Array.from(usernames));
+    for (const u of uRows) matchedUserIds.add(Number(u.Id));
+  }
+
+  const workItemRefs = [];
+  const wiRe = /(?:^|[\s(,.;:!?])#(Epic|Feature|UserStory|Story|Task|Bug)[-\s#](\d+)/gi;
+  while ((m = wiRe.exec(text)) !== null) {
+    const rawPrefix = m[1].toLowerCase();
+    const seq = parseInt(m[2], 10);
+    if (!Number.isInteger(seq) || seq <= 0) continue;
+    const type =
+      rawPrefix === 'story' || rawPrefix === 'userstory'
+        ? 'UserStory'
+        : rawPrefix === 'epic'
+          ? 'Epic'
+          : rawPrefix === 'feature'
+            ? 'Feature'
+            : rawPrefix === 'task'
+              ? 'Task'
+              : 'Bug';
+    workItemRefs.push({ type, seq });
+  }
+
+  const matchedWorkItemIds = new Set();
+  if (workItemRefs.length > 0) {
+    const findWiStmt = db.prepare(
+      'SELECT Id FROM WorkItems WHERE OrganizationId = ? AND Type = ? AND SequenceNumber = ? ORDER BY Id ASC LIMIT 1'
+    );
+    for (const ref of workItemRefs) {
+      const row = findWiStmt.get(orgId, ref.type, ref.seq);
+      if (row) matchedWorkItemIds.add(Number(row.Id));
+    }
+  }
+
+  return { matchedUserIds, matchedWorkItemIds };
+}
+
+function safeDecryptThreadSubject(threadRow, orgId, userId, req) {
+  try {
+    return decryptMessageText(
+      {
+        ciphertext: threadRow.SubjectCiphertext,
+        nonce: threadRow.SubjectNonce,
+        tag: threadRow.SubjectTag,
+      },
+      orgId
+    );
+  } catch {
+    writeAuditLog({
+      organizationId: orgId,
+      userId,
+      action: 'MESSAGE_DECRYPT_FAILED',
+      targetType: 'MessageThread',
+      targetId: threadRow.Id,
+      details: `Konu başlığı şifre çözme/bütünlük doğrulama hatası (KeyVersion=${threadRow.KeyVersion})`,
+      ipAddress: getClientIp(req),
+    });
+    return MESSAGE_DECRYPT_PLACEHOLDER;
+  }
+}
+
+function safeDecryptMessageBody(msgRow, orgId, userId, req) {
+  try {
+    return decryptMessageText(
+      {
+        ciphertext: msgRow.BodyCiphertext,
+        nonce: msgRow.BodyNonce,
+        tag: msgRow.BodyTag,
+      },
+      orgId
+    );
+  } catch {
+    writeAuditLog({
+      organizationId: orgId,
+      userId,
+      action: 'MESSAGE_DECRYPT_FAILED',
+      targetType: 'Message',
+      targetId: msgRow.Id,
+      details: `Mesaj içeriği şifre çözme/bütünlük doğrulama hatası (ThreadId=${msgRow.ThreadId}, KeyVersion=${msgRow.KeyVersion})`,
+      ipAddress: getClientIp(req),
+    });
+    return { text: MESSAGE_DECRYPT_PLACEHOLDER, decryptFailed: true };
+  }
+}
+
+function mapParticipantUserDto(row) {
+  return {
+    userId: row.UserId,
+    username: row.Username,
+    fullName: row.FullName,
+    role: row.Role,
+    teamName: row.TeamName || null,
+    isRead: Boolean(row.IsRead),
+    lastReadAt: row.LastReadAt || null,
+  };
+}
+
+function canAccessMessageThread(threadRow, orgId, userId) {
+  if (!threadRow || Number(threadRow.OrganizationId) !== Number(orgId)) return false;
+  if (Number(threadRow.CreatedByUserId) === Number(userId)) return true;
+  const part = db
+    .prepare('SELECT Id FROM MessageParticipants WHERE OrganizationId = ? AND ThreadId = ? AND UserId = ?')
+    .get(orgId, threadRow.Id, userId);
+  return Boolean(part);
+}
+
+
 const ALLOWED_ORIGINS_FROM_ENV = new Set(
   (process.env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean)
 );
+
+if (IS_PRODUCTION && (ALLOWED_ORIGINS_FROM_ENV.size === 0 || ALLOWED_ORIGINS_FROM_ENV.has('*'))) {
+  //throw new Error('ALLOWED_ORIGINS üretim ortamında zorunludur ve wildcard (*) içeremez.');
+}
 
 const DEFAULT_ALLOWED_ORIGINS = new Set([
   'http://localhost:3000',
@@ -87,6 +388,7 @@ const DEFAULT_ALLOWED_ORIGINS = new Set([
   'http://127.0.0.1:5173',
   'http://localhost:4173',
   'http://127.0.0.1:4173',
+  'https://ashure.ai.studio',
 ]);
 
 const MIME_TYPES = {
@@ -310,10 +612,68 @@ function initDatabase() {
   ensureColumn(database, 'Teams', 'OrganizationId', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn(database, 'Sprints', 'OrganizationId', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn(database, 'WorkItems', 'OrganizationId', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn(database, 'WorkItems', 'SequenceNumber', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(database, 'Users', 'OrganizationId', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn(database, 'AuditLogs', 'OrganizationId', 'INTEGER NULL');
   ensureColumn(database, 'AuditLogs', 'TeamId', 'INTEGER NULL');
   ensureColumn(database, 'Notifications', 'WindowKey', 'TEXT NULL');
+
+  // 2b. Safely migrate WorkItemDependencies if SourceWorkItemId is NOT NULL or SourceSprintId is missing
+  if (tableExists(database, 'WorkItemDependencies')) {
+    const depCols = database.prepare('PRAGMA table_info("WorkItemDependencies")').all();
+    const srcWorkItemCol = depCols.find((c) => c.name === 'SourceWorkItemId');
+    const hasSourceSprint = depCols.some((c) => c.name === 'SourceSprintId');
+    if (!hasSourceSprint || (srcWorkItemCol && Number(srcWorkItemCol.notnull) === 1)) {
+      database.exec('PRAGMA foreign_keys = OFF;');
+      database.exec('BEGIN TRANSACTION;');
+      try {
+        database.exec(`
+          CREATE TABLE "WorkItemDependencies_new" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_WorkItemDependencies" PRIMARY KEY AUTOINCREMENT,
+            "OrganizationId" INTEGER NOT NULL,
+            "SourceWorkItemId" INTEGER NULL,
+            "SourceSprintId" INTEGER NULL,
+            "SourceTeamId" INTEGER NOT NULL,
+            "TargetTeamId" INTEGER NOT NULL,
+            "Description" TEXT NOT NULL,
+            "Status" TEXT NOT NULL DEFAULT 'Pending',
+            "ResolvedByUserId" INTEGER NULL,
+            "ResolvedAt" TEXT NULL,
+            "CreatedAt" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+            CONSTRAINT "FK_WorkItemDependencies_Organizations_OrganizationId" FOREIGN KEY ("OrganizationId") REFERENCES "Organizations" ("Id") ON DELETE CASCADE,
+            CONSTRAINT "FK_WorkItemDependencies_WorkItems_SourceWorkItemId" FOREIGN KEY ("SourceWorkItemId") REFERENCES "WorkItems" ("Id") ON DELETE CASCADE,
+            CONSTRAINT "FK_WorkItemDependencies_Sprints_SourceSprintId" FOREIGN KEY ("SourceSprintId") REFERENCES "Sprints" ("Id") ON DELETE CASCADE,
+            CONSTRAINT "FK_WorkItemDependencies_Teams_SourceTeamId" FOREIGN KEY ("SourceTeamId") REFERENCES "Teams" ("Id") ON DELETE CASCADE,
+            CONSTRAINT "FK_WorkItemDependencies_Teams_TargetTeamId" FOREIGN KEY ("TargetTeamId") REFERENCES "Teams" ("Id") ON DELETE CASCADE,
+            CONSTRAINT "FK_WorkItemDependencies_Users_ResolvedByUserId" FOREIGN KEY ("ResolvedByUserId") REFERENCES "Users" ("Id") ON DELETE SET NULL
+          );
+        `);
+        if (hasSourceSprint) {
+          database.exec(`
+            INSERT INTO "WorkItemDependencies_new"
+              ("Id", "OrganizationId", "SourceWorkItemId", "SourceSprintId", "SourceTeamId", "TargetTeamId", "Description", "Status", "ResolvedByUserId", "ResolvedAt", "CreatedAt")
+            SELECT "Id", "OrganizationId", "SourceWorkItemId", "SourceSprintId", "SourceTeamId", "TargetTeamId", "Description", "Status", "ResolvedByUserId", "ResolvedAt", "CreatedAt"
+            FROM "WorkItemDependencies";
+          `);
+        } else {
+          database.exec(`
+            INSERT INTO "WorkItemDependencies_new"
+              ("Id", "OrganizationId", "SourceWorkItemId", "SourceSprintId", "SourceTeamId", "TargetTeamId", "Description", "Status", "ResolvedByUserId", "ResolvedAt", "CreatedAt")
+            SELECT "Id", "OrganizationId", "SourceWorkItemId", NULL, "SourceTeamId", "TargetTeamId", "Description", "Status", "ResolvedByUserId", "ResolvedAt", "CreatedAt"
+            FROM "WorkItemDependencies";
+          `);
+        }
+        database.exec('DROP TABLE "WorkItemDependencies";');
+        database.exec('ALTER TABLE "WorkItemDependencies_new" RENAME TO "WorkItemDependencies";');
+        database.exec('COMMIT;');
+      } catch (migErr) {
+        database.exec('ROLLBACK;');
+        throw migErr;
+      } finally {
+        database.exec('PRAGMA foreign_keys = ON;');
+      }
+    }
+  }
 
   // 3. Ensure default organization exists if legacy rows exist
   const orgCount = database.prepare('SELECT COUNT(*) AS count FROM Organizations').get();
@@ -326,7 +686,34 @@ function initDatabase() {
     `).run();
   }
 
-  // 4. Now safely execute full schema.sql (tables + OrganizationId indexes)
+  // 3b. Backfill SequenceNumber on existing WorkItems BEFORE schema.sql creates UNIQUE index
+  if (tableExists(database, 'WorkItems')) {
+    const needsBackfill = database
+      .prepare('SELECT COUNT(*) AS count FROM WorkItems WHERE SequenceNumber IS NULL OR SequenceNumber <= 0')
+      .get();
+    if (needsBackfill && needsBackfill.count > 0) {
+      const allItems = database
+        .prepare('SELECT Id, OrganizationId, TeamId, Type, SequenceNumber FROM WorkItems ORDER BY OrganizationId ASC, TeamId ASC, Type ASC, CreatedAt ASC, Id ASC')
+        .all();
+      const counters = new Map();
+      const updateSeqStmt = database.prepare('UPDATE WorkItems SET SequenceNumber = ? WHERE Id = ?');
+      database.exec('BEGIN TRANSACTION;');
+      try {
+        for (const item of allItems) {
+          const key = `${item.OrganizationId}:${item.TeamId}:${item.Type}`;
+          const next = (counters.get(key) || 0) + 1;
+          counters.set(key, next);
+          updateSeqStmt.run(next, item.Id);
+        }
+        database.exec('COMMIT;');
+      } catch (bfErr) {
+        database.exec('ROLLBACK;');
+        throw bfErr;
+      }
+    }
+  }
+
+  // 4. Now safely execute full schema.sql (tables + OrganizationId & SequenceNumber indexes)
   if (fs.existsSync(SCHEMA_PATH)) {
     database.exec(fs.readFileSync(SCHEMA_PATH, 'utf-8'));
   }
@@ -356,6 +743,45 @@ function initDatabase() {
     }
   }
 
+  // 6b. Ensure WorkItems seeded after step 6 also have valid SequenceNumber & sync WorkItemSequences
+  const unseqAfterSeed = database
+    .prepare('SELECT COUNT(*) AS count FROM WorkItems WHERE SequenceNumber IS NULL OR SequenceNumber <= 0')
+    .get();
+  if (unseqAfterSeed && unseqAfterSeed.count > 0) {
+    const allItems = database
+      .prepare('SELECT Id, OrganizationId, TeamId, Type FROM WorkItems ORDER BY OrganizationId ASC, TeamId ASC, Type ASC, CreatedAt ASC, Id ASC')
+      .all();
+    const counters = new Map();
+    const updateSeqStmt = database.prepare('UPDATE WorkItems SET SequenceNumber = ? WHERE Id = ?');
+    for (const item of allItems) {
+      const key = `${item.OrganizationId}:${item.TeamId}:${item.Type}`;
+      const next = (counters.get(key) || 0) + 1;
+      counters.set(key, next);
+      updateSeqStmt.run(next, item.Id);
+    }
+  }
+
+  const maxSeqRows = database
+    .prepare('SELECT OrganizationId, TeamId, Type, MAX(SequenceNumber) AS MaxSeq FROM WorkItems GROUP BY OrganizationId, TeamId, Type')
+    .all();
+  const upsertSeqStmt = database.prepare(`
+    INSERT INTO WorkItemSequences (OrganizationId, TeamId, Type, LastNumber)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT (OrganizationId, TeamId, Type)
+    DO UPDATE SET LastNumber = CASE WHEN excluded.LastNumber > WorkItemSequences.LastNumber THEN excluded.LastNumber ELSE WorkItemSequences.LastNumber END
+  `);
+  for (const r of maxSeqRows) {
+    upsertSeqStmt.run(r.OrganizationId, r.TeamId, r.Type, Number(r.MaxSeq || 0));
+  }
+
+  database.exec(`
+    CREATE INDEX IF NOT EXISTS "IX_Sprints_Org_Team" ON "Sprints" ("OrganizationId", "TeamId");
+    CREATE INDEX IF NOT EXISTS "IX_WorkItems_Org_Team_Sprint_Status" ON "WorkItems" ("OrganizationId", "TeamId", "SprintId", "Status");
+    CREATE INDEX IF NOT EXISTS "IX_WorkItems_Org_Team_Assignee" ON "WorkItems" ("OrganizationId", "TeamId", "AssigneeUserId");
+    CREATE INDEX IF NOT EXISTS "IX_Users_Org_Team" ON "Users" ("OrganizationId", "TeamId");
+    CREATE INDEX IF NOT EXISTS "IX_AuditLogs_Org_CreatedAt" ON "AuditLogs" ("OrganizationId", "CreatedAt" DESC);
+  `);
+
   return database;
 }
 
@@ -384,7 +810,10 @@ function isHttpsRequest(req) {
 function getAllowedOrigin(req) {
   const origin = req.headers.origin;
   if (!origin || typeof origin !== 'string') return null;
-  if (DEFAULT_ALLOWED_ORIGINS.has(origin) || ALLOWED_ORIGINS_FROM_ENV.has(origin)) {
+  if (ALLOWED_ORIGINS_FROM_ENV.has(origin)) {
+    return origin;
+  }
+  if (!IS_PRODUCTION && DEFAULT_ALLOWED_ORIGINS.has(origin)) {
     return origin;
   }
   try {
@@ -399,11 +828,26 @@ function getAllowedOrigin(req) {
   return null;
 }
 
-function buildCorsHeaders(req) {
+function buildApiSecurityHeaders(req) {
   const headers = {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    'Pragma': 'no-cache',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
     'Vary': 'Origin',
+  };
+  if (isHttpsRequest(req) || process.env.NODE_ENV === 'production') {
+    headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  }
+  return headers;
+}
+
+function buildCorsHeaders(req) {
+  const headers = {
+    ...buildApiSecurityHeaders(req),
   };
   const allowedOrigin = getAllowedOrigin(req);
   if (allowedOrigin) {
@@ -415,10 +859,51 @@ function buildCorsHeaders(req) {
   return headers;
 }
 
+function sendProblem(req, res, statusCode, detail, options = {}) {
+  const traceId = options.traceId || crypto.randomUUID();
+  const title = options.title || HTTP_PROBLEM_TITLES[statusCode] || 'Hata';
+  const type = options.type || `https://httpstatuses.com/${statusCode}`;
+  const safeDetail = typeof detail === 'string' && detail.trim() ? detail.trim() : title;
+  const payload = {
+    type,
+    title,
+    status: statusCode,
+    detail: safeDetail,
+    message: safeDetail,
+    traceId,
+  };
+  if (options.code) {
+    payload.code = options.code;
+  }
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/problem+json; charset=utf-8',
+    'X-Trace-Id': traceId,
+    ...buildCorsHeaders(req),
+    ...(options.extraHeaders || {}),
+  });
+  res.end(JSON.stringify(payload));
+}
+
 function sendJson(req, res, statusCode, data, extraHeaders = {}) {
+  if (
+    statusCode >= 400
+    && data
+    && typeof data === 'object'
+    && !Array.isArray(data)
+    && !data.traceId
+  ) {
+    const detail = data.detail || data.message || HTTP_PROBLEM_TITLES[statusCode] || 'İstek işlenemedi.';
+    return sendProblem(req, res, statusCode, detail, {
+      title: data.title,
+      type: data.type,
+      code: data.code,
+      extraHeaders,
+    });
+  }
+  const traceId = req._traceId || crypto.randomUUID();
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
+    'X-Trace-Id': traceId,
     ...buildCorsHeaders(req),
     ...extraHeaders,
   });
@@ -748,6 +1233,25 @@ function normalizeSprint(row) {
   };
 }
 
+function allocateNextSequenceNumber(organizationId, teamId, type) {
+  const currentMaxRow = db
+    .prepare('SELECT MAX(SequenceNumber) AS MaxSeq FROM WorkItems WHERE OrganizationId = ? AND TeamId = ? AND Type = ?')
+    .get(organizationId, teamId, type);
+  const seqRow = db
+    .prepare('SELECT LastNumber FROM WorkItemSequences WHERE OrganizationId = ? AND TeamId = ? AND Type = ?')
+    .get(organizationId, teamId, type);
+  const currentMax = Number(currentMaxRow && currentMaxRow.MaxSeq ? currentMaxRow.MaxSeq : 0);
+  const trackedLast = Number(seqRow && seqRow.LastNumber ? seqRow.LastNumber : 0);
+  const nextNumber = Math.max(currentMax, trackedLast) + 1;
+  db.prepare(`
+    INSERT INTO WorkItemSequences (OrganizationId, TeamId, Type, LastNumber)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT (OrganizationId, TeamId, Type)
+    DO UPDATE SET LastNumber = excluded.LastNumber
+  `).run(organizationId, teamId, type, nextNumber);
+  return nextNumber;
+}
+
 function getUnresolvedDependencyCount(workItemId, organizationId) {
   const row = db
     .prepare(
@@ -766,8 +1270,11 @@ function normalizeWorkItem(row) {
     assigneeName = u ? (u.FullName || u.Username) : null;
   }
   const unresolvedDependencyCount = getUnresolvedDependencyCount(row.Id, row.OrganizationId);
+  const sequenceNumber = Number(row.SequenceNumber || row.Id);
   return {
     id: row.Id,
+    sequenceNumber,
+    displayCode: formatDisplayCode(row.Type, sequenceNumber),
     organizationId: Number(row.OrganizationId),
     teamId: row.TeamId,
     sprintId: row.SprintId,
@@ -864,14 +1371,59 @@ function updateDailyProgress(organizationId, userId, pointsDelta, dateStr = getI
   }
 }
 
+function computeUserPeriodPoints(orgId, teamId, userId, activeSprint = null) {
+  const stories = activeSprint
+    ? db
+        .prepare("SELECT Id, StoryPoints, Status FROM WorkItems WHERE OrganizationId = ? AND TeamId = ? AND Type = 'UserStory' AND AssigneeUserId = ? AND SprintId = ?")
+        .all(orgId, teamId, userId, activeSprint.Id)
+    : db
+        .prepare("SELECT Id, StoryPoints, Status FROM WorkItems WHERE OrganizationId = ? AND TeamId = ? AND Type = 'UserStory' AND AssigneeUserId = ?")
+        .all(orgId, teamId, userId);
+
+  let assignedPoints = 0;
+  let completedPoints = 0;
+  for (const s of stories) {
+    const pts = Math.max(0, Number(s.StoryPoints || 0));
+    assignedPoints += pts;
+    if (s.Status === 'Closed' && getUnresolvedDependencyCount(s.Id, orgId) === 0) {
+      completedPoints += pts;
+    }
+  }
+  const completionPercent = assignedPoints > 0
+    ? Math.min(100, Math.round((completedPoints / assignedPoints) * 100))
+    : null;
+  return { assignedPoints, completedPoints, completionPercent };
+}
+
 function evaluateLowProgressForUser(userRow, referenceDate = new Date()) {
   if (!userRow || !userRow.IsActive || userRow.Role === 'Patron') {
-    return { hasWarning: false, consecutiveBelowDays: 0, todayPoints: 0, dailyLimit: DEFAULT_DAILY_POINT_LIMIT };
+    return {
+      hasWarning: false,
+      consecutiveBelowDays: 0,
+      todayPoints: 0,
+      dailyLimit: DEFAULT_DAILY_POINT_LIMIT,
+      effectiveLimit: 0,
+      assignedPoints: 0,
+      completedPoints: 0,
+      completionPercent: null,
+    };
   }
   const orgId = Number(userRow.OrganizationId);
-  const dailyLimit = Math.max(1, Number(userRow.DailyLimit || DEFAULT_DAILY_POINT_LIMIT));
+  const configuredLimit = Math.max(1, Number(userRow.DailyLimit || DEFAULT_DAILY_POINT_LIMIT));
   const workdays = getLastNWorkdays(3, referenceDate);
   const todayStr = getIsoDateStr(referenceDate);
+
+  const activeSprint = userRow.TeamId
+    ? db
+        .prepare('SELECT * FROM Sprints WHERE OrganizationId = ? AND TeamId = ? AND IsClosed = 0 ORDER BY IsActive DESC, StartDate DESC LIMIT 1')
+        .get(orgId, userRow.TeamId)
+    : null;
+
+  const { assignedPoints, completedPoints, completionPercent } = userRow.TeamId
+    ? computeUserPeriodPoints(orgId, userRow.TeamId, userRow.Id, activeSprint)
+    : { assignedPoints: 0, completedPoints: 0, completionPercent: null };
+
+  const effectiveLimit = assignedPoints > 0 ? Math.min(configuredLimit, assignedPoints) : 0;
 
   const logs = db
     .prepare(
@@ -885,6 +1437,20 @@ function evaluateLowProgressForUser(userRow, referenceDate = new Date()) {
     .get(orgId, userRow.Id, todayStr);
   const todayPoints = Number(todayLog ? todayLog.CompletedPoints : 0);
 
+  // Kural 3: Atanmış işi olmayan veya atanmış tüm puanlarını tamamlamış çalışan için ASLA düşük ilerleme uyarısı üretme!
+  if (assignedPoints === 0 || completedPoints >= assignedPoints) {
+    return {
+      hasWarning: false,
+      consecutiveBelowDays: 0,
+      todayPoints,
+      dailyLimit: configuredLimit,
+      effectiveLimit,
+      assignedPoints,
+      completedPoints,
+      completionPercent,
+    };
+  }
+
   const userCreatedDate = userRow.CreatedAt ? String(userRow.CreatedAt).slice(0, 10) : '';
   const hasAllThreeExplicitLogs = workdays.every((d) => logMap.has(d));
   const userExistedForFullWindow = Boolean(userCreatedDate) && userCreatedDate <= workdays[0];
@@ -894,7 +1460,8 @@ function evaluateLowProgressForUser(userRow, referenceDate = new Date()) {
     const d = workdays[i];
     const log = logMap.get(d);
     if (log) {
-      const below = Number(log.CompletedPoints) < Number(log.DailyLimit || dailyLimit) || Boolean(log.IsBelowLimit);
+      const logTarget = Math.min(Number(log.DailyLimit || configuredLimit), assignedPoints);
+      const below = Number(log.CompletedPoints) < logTarget;
       if (below) consecutiveBelowDays += 1;
       else break;
     } else if (userExistedForFullWindow) {
@@ -909,17 +1476,15 @@ function evaluateLowProgressForUser(userRow, referenceDate = new Date()) {
     const windowKey = `LowProgress:${workdays[0]}..${workdays[2]}:User:${userRow.Id}`;
     const displayName = userRow.FullName || userRow.Username;
 
-    // 1. Çalışanın kendisine bildirim
     createNotification({
       organizationId: orgId,
       userId: userRow.Id,
       type: 'LowProgressWarning',
       title: 'Günlük Puan Hedefi Uyarısı',
-      message: `${workdays[0]} - ${workdays[2]} tarihleri arasında 3 ardışık iş günü boyunca günlük puan limitinizin (${dailyLimit} SP) altında kaldınız.`,
+      message: `${workdays[0]} - ${workdays[2]} tarihleri arasında 3 ardışık iş günü boyunca efektif günlük puan hedefinizin (${effectiveLimit} SP) altında kaldınız.`,
       windowKey,
     });
 
-    // 2. İlgili ekibin Leader kullanıcılarına bildirim
     if (userRow.TeamId) {
       const leaders = db
         .prepare("SELECT Id FROM Users WHERE OrganizationId = ? AND TeamId = ? AND Role = 'Leader' AND IsActive = 1")
@@ -930,15 +1495,24 @@ function evaluateLowProgressForUser(userRow, referenceDate = new Date()) {
           organizationId: orgId,
           userId: leader.Id,
           type: 'LowProgressWarning',
-          title: `Ekip Üyesi Limit Altı Uyarısı: ${displayName}`,
-          message: `${displayName}, ${workdays[0]} - ${workdays[2]} arasındaki 3 ardışık iş gününde günlük ${dailyLimit} SP hedefinin altında kaldı.`,
+          title: `Ekip Üyesi İlerleme Uyarısı: ${displayName}`,
+          message: `${displayName}, ${workdays[0]} - ${workdays[2]} arasındaki 3 ardışık iş gününde efektif günlük ${effectiveLimit} SP hedefinin altında kaldı.`,
           windowKey,
         });
       }
     }
   }
 
-  return { hasWarning: shouldWarn, consecutiveBelowDays, todayPoints, dailyLimit };
+  return {
+    hasWarning: shouldWarn,
+    consecutiveBelowDays,
+    todayPoints,
+    dailyLimit: configuredLimit,
+    effectiveLimit,
+    assignedPoints,
+    completedPoints,
+    completionPercent,
+  };
 }
 
 function evaluateLowProgressForTeam(organizationId, teamId) {
@@ -968,13 +1542,20 @@ function normalizeNotification(row) {
 
 function normalizeDependency(row) {
   if (!row) return null;
+  const hasWorkItem = row.SourceWorkItemId !== null && row.SourceWorkItemId !== undefined;
+  const srcSeq = hasWorkItem ? Number(row.SourceWorkItemSequenceNumber || row.SourceWorkItemId) : null;
+  const srcType = hasWorkItem ? (row.SourceWorkItemType || 'UserStory') : null;
   return {
     id: row.Id,
     organizationId: Number(row.OrganizationId),
-    sourceWorkItemId: Number(row.SourceWorkItemId),
+    sourceWorkItemId: hasWorkItem ? Number(row.SourceWorkItemId) : null,
+    sourceWorkItemSequenceNumber: srcSeq,
+    sourceWorkItemDisplayCode: hasWorkItem ? formatDisplayCode(srcType, srcSeq) : null,
     sourceWorkItemTitle: row.SourceWorkItemTitle || '',
-    sourceWorkItemType: row.SourceWorkItemType || 'UserStory',
-    sourceWorkItemStatus: row.SourceWorkItemStatus || 'New',
+    sourceWorkItemType: srcType,
+    sourceWorkItemStatus: row.SourceWorkItemStatus || null,
+    sourceSprintId: row.SourceSprintId !== null && row.SourceSprintId !== undefined ? Number(row.SourceSprintId) : null,
+    sourceSprintName: row.SourceSprintName || null,
     sourceTeamId: Number(row.SourceTeamId),
     sourceTeamName: row.SourceTeamName || '',
     sourceTeamColor: row.SourceTeamColor || '#0078D4',
@@ -993,21 +1574,146 @@ function normalizeDependency(row) {
 function getDependencyByIdWithJoins(depId, organizationId) {
   return db.prepare(`
     SELECT d.*,
+      w.SequenceNumber AS SourceWorkItemSequenceNumber,
       w.Title AS SourceWorkItemTitle,
       w.Type AS SourceWorkItemType,
       w.Status AS SourceWorkItemStatus,
+      sp.Name AS SourceSprintName,
       st.Name AS SourceTeamName,
       st.IconColor AS SourceTeamColor,
       tt.Name AS TargetTeamName,
       tt.IconColor AS TargetTeamColor,
       ru.FullName AS ResolvedByName
     FROM WorkItemDependencies d
-    INNER JOIN WorkItems w ON w.Id = d.SourceWorkItemId AND w.OrganizationId = d.OrganizationId
+    LEFT JOIN WorkItems w ON w.Id = d.SourceWorkItemId AND w.OrganizationId = d.OrganizationId
+    LEFT JOIN Sprints sp ON sp.Id = d.SourceSprintId AND sp.OrganizationId = d.OrganizationId
     INNER JOIN Teams st ON st.Id = d.SourceTeamId AND st.OrganizationId = d.OrganizationId
     INNER JOIN Teams tt ON tt.Id = d.TargetTeamId AND tt.OrganizationId = d.OrganizationId
     LEFT JOIN Users ru ON ru.Id = d.ResolvedByUserId AND ru.OrganizationId = d.OrganizationId
     WHERE d.Id = ? AND d.OrganizationId = ?
   `).get(depId, organizationId);
+}
+
+function validateInlineDependencies(rawDependencies, sourceTeamId, orgId, currentUser) {
+  if (rawDependencies === undefined || rawDependencies === null) {
+    return { items: [] };
+  }
+  if (!Array.isArray(rawDependencies)) {
+    return { status: 400, error: 'Bağımlılık listesi geçerli bir dizi olmalıdır.' };
+  }
+  if (rawDependencies.length === 0) {
+    return { items: [] };
+  }
+  if (currentUser.role === 'Member' && !currentUser.permissions.canManageDependencies) {
+    return {
+      status: 403,
+      error: 'Birimler arası bağımlılık ekleme yetkiniz bulunmamaktadır (CanManageDependencies izni gereklidir).',
+    };
+  }
+  if (rawDependencies.length > 20) {
+    return { status: 400, error: 'Tek seferde en fazla 20 bağımlılık eklenebilir.' };
+  }
+
+  const validated = [];
+  for (const raw of rawDependencies) {
+    if (!raw || typeof raw !== 'object') {
+      return { status: 400, error: 'Geçersiz bağımlılık kaydı.' };
+    }
+    const targetTeamId = parseInt(raw.targetTeamId, 10);
+    const description = typeof raw.description === 'string' ? raw.description.trim() : '';
+    const optionalSourceWorkItemId =
+      raw.sourceWorkItemId !== undefined && raw.sourceWorkItemId !== null && raw.sourceWorkItemId !== ''
+        ? parseInt(raw.sourceWorkItemId, 10)
+        : null;
+
+    if (!targetTeamId) {
+      return { status: 400, error: 'Her bağımlılık satırı için hedef birim seçilmelidir.' };
+    }
+    if (targetTeamId === Number(sourceTeamId)) {
+      return { status: 400, error: 'Bağımlılık aynı ekibe değil farklı bir birime tanımlanmalıdır.' };
+    }
+    const targetTeam = db.prepare('SELECT Id, Name FROM Teams WHERE Id = ? AND OrganizationId = ?').get(targetTeamId, orgId);
+    if (!targetTeam) {
+      return { status: 404, error: 'Seçilen hedef birim organizasyonunuzda bulunamadı.' };
+    }
+    if (description.length < 1) {
+      return { status: 400, error: DEPENDENCY_DESCRIPTION_REQUIRED_MESSAGE };
+    }
+    if (description.length > 1000) {
+      return { status: 400, error: DEPENDENCY_DESCRIPTION_MAX_MESSAGE };
+    }
+    if (optionalSourceWorkItemId !== null) {
+      const srcItem = db
+        .prepare('SELECT Id, TeamId FROM WorkItems WHERE Id = ? AND OrganizationId = ?')
+        .get(optionalSourceWorkItemId, orgId);
+      if (!srcItem || Number(srcItem.TeamId) !== Number(sourceTeamId)) {
+        return { status: 400, error: 'Bağlantılı iş öğesi bu ekipte bulunamadı.' };
+      }
+    }
+    validated.push({
+      targetTeamId,
+      targetTeamName: targetTeam.Name,
+      description,
+      sourceWorkItemId: optionalSourceWorkItemId,
+    });
+  }
+  return { items: validated };
+}
+
+function insertDependencyWithNotifications({
+  orgId,
+  sourceTeam,
+  sourceWorkItemId = null,
+  sourceWorkItemDisplay = null,
+  sourceWorkItemTitle = null,
+  sourceSprintId = null,
+  sourceSprintName = null,
+  targetTeamId,
+  targetTeamName,
+  description,
+  actorUserId,
+  clientIp,
+}) {
+  const result = db.prepare(`
+    INSERT INTO WorkItemDependencies (OrganizationId, SourceWorkItemId, SourceSprintId, SourceTeamId, TargetTeamId, Description, Status, CreatedAt)
+    VALUES (?, ?, ?, ?, ?, ?, 'Pending', datetime('now'))
+  `).run(orgId, sourceWorkItemId, sourceSprintId, sourceTeam.Id, targetTeamId, description);
+  const depId = Number(result.lastInsertRowid);
+
+  if (sourceWorkItemId) {
+    recordActivity(sourceWorkItemId, 'Created', 'ExternalDependency', null, `${targetTeamName} birimine bağımlılık eklendi: ${description.slice(0, 120)}`);
+  }
+
+  const contextLabel = sourceWorkItemId
+    ? `${sourceWorkItemDisplay || `Öğe #${sourceWorkItemId}`} (${sourceWorkItemTitle || ''})`
+    : `${sourceSprintName || `Sprint #${sourceSprintId}`}`;
+
+  const targetLeaders = db
+    .prepare("SELECT Id FROM Users WHERE OrganizationId = ? AND TeamId = ? AND Role = 'Leader' AND IsActive = 1")
+    .all(orgId, targetTeamId);
+  for (const leader of targetLeaders) {
+    createNotification({
+      organizationId: orgId,
+      userId: leader.Id,
+      type: 'DependencyCreated',
+      title: `Yeni Gelen Bağımlılık: ${sourceTeam.Name}`,
+      message: `${sourceTeam.Name} ekibi ${contextLabel} için biriminizden destek bekliyor: ${description.slice(0, 160)}`,
+      relatedWorkItemId: sourceWorkItemId,
+    });
+  }
+
+  writeAuditLog({
+    organizationId: orgId,
+    userId: actorUserId,
+    teamId: sourceTeam.Id,
+    action: 'DEPENDENCY_CREATED',
+    targetType: 'WorkItemDependency',
+    targetId: depId,
+    details: `${contextLabel} için ${targetTeamName} birimine bağımlılık oluşturuldu.`,
+    ipAddress: clientIp,
+  });
+
+  return depId;
 }
 
 function normalizeComment(row) {
@@ -1053,7 +1759,7 @@ function getSprintDisplayLabel(sprintId, organizationId) {
   return row ? row.Name : `Sprint #${sprintId}`;
 }
 
-function serveStaticFile(res, filePath) {
+function serveStaticFile(req, res, filePath) {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
   fs.readFile(filePath, (err, content) => {
@@ -1062,11 +1768,16 @@ function serveStaticFile(res, filePath) {
       res.end('Not Found');
       return;
     }
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': contentType,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'strict-origin-when-cross-origin',
-    });
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    };
+    if (isHttpsRequest(req) || process.env.NODE_ENV === 'production') {
+      headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+    }
+    res.writeHead(200, headers);
     res.end(content);
   });
 }
@@ -1097,13 +1808,13 @@ function handleStaticRequest(req, res, pathname) {
   }
 
   if (fs.existsSync(resolvedPath) && fs.statSync(resolvedPath).isFile()) {
-    serveStaticFile(res, resolvedPath);
+    serveStaticFile(req, res, resolvedPath);
     return;
   }
 
   const indexHtml = path.join(DIST_DIR, 'index.html');
   if (fs.existsSync(indexHtml)) {
-    serveStaticFile(res, indexHtml);
+    serveStaticFile(req, res, indexHtml);
     return;
   }
 
@@ -1575,9 +2286,25 @@ async function handleApiRequest(req, res, pathname, searchParams) {
     let finalRole = requestedRole;
     let finalTeamId = requestedTeamId;
 
+    if (body.organizationId !== undefined && body.organizationId !== null && Number(body.organizationId) !== orgId) {
+      writeAuditLog({
+        organizationId: orgId,
+        userId: currentUser.id,
+        teamId: currentUser.teamId,
+        action: 'ACCESS_DENIED',
+        targetType: 'User',
+        details: `${currentUser.username} farklı bir organizasyona kullanıcı eklemeyi denedi.`,
+        ipAddress: clientIp,
+      });
+      return sendJson(req, res, 403, { message: 'Farklı bir organizasyona kullanıcı ekleme yetkiniz bulunmamaktadır.' });
+    }
+
     if (currentUser.role === 'Leader') {
       if (requestedRole !== 'Member') {
-        return sendJson(req, res, 403, { message: 'Takım Lideri yalnızca kendi ekibine Member (Üye) ekleyebilir.' });
+        return sendJson(req, res, 403, { message: 'Takım Lideri yalnızca kendi ekibine Üye (Member) ekleyebilir; Yönetici/Lider rolü atayamaz.' });
+      }
+      if (requestedTeamId !== null && Number(requestedTeamId) !== Number(currentUser.teamId)) {
+        return sendJson(req, res, 403, { message: 'Takım Lideri yalnızca kendi ekibine kullanıcı ekleyebilir.' });
       }
       finalRole = 'Member';
       finalTeamId = currentUser.teamId;
@@ -1808,12 +2535,45 @@ async function handleApiRequest(req, res, pathname, searchParams) {
     return sendJson(req, res, 200, normalizeUser(updated));
   }
 
+  const userDailyLimitMatch = pathname.match(/^\/api\/users\/(\d+)\/daily-limit$/);
+  if ((req.method === 'PATCH' || req.method === 'PUT') && userDailyLimitMatch) {
+    if (currentUser.role !== 'Patron' && currentUser.role !== 'Leader') {
+      return sendJson(req, res, 403, { message: 'Günlük puan limitini güncelleme yetkiniz bulunmamaktadır.' });
+    }
+    const targetId = parseInt(userDailyLimitMatch[1], 10);
+    const target = db.prepare('SELECT * FROM Users WHERE Id = ? AND OrganizationId = ?').get(targetId, orgId);
+    if (!target) {
+      return sendJson(req, res, 404, { message: 'Kullanıcı bulunamadı.' });
+    }
+    if (currentUser.role === 'Leader' && (target.Role !== 'Member' || Number(target.TeamId) !== Number(currentUser.teamId))) {
+      return sendJson(req, res, 403, { message: 'Yalnızca kendi ekibinizdeki üyelerin günlük puan limitini güncelleyebilirsiniz.' });
+    }
+    const body = await parseBody(req);
+    const dailyLimit = parseInt(body.dailyLimit, 10);
+    if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 100) {
+      return sendJson(req, res, 400, { message: 'Günlük puan limiti 1 ile 100 arasında bir tam sayı olmalıdır.' });
+    }
+    db.prepare('UPDATE Users SET DailyLimit = ? WHERE Id = ? AND OrganizationId = ?').run(dailyLimit, targetId, orgId);
+    writeAuditLog({
+      organizationId: orgId,
+      userId: currentUser.id,
+      teamId: target.TeamId ?? null,
+      action: 'DAILY_LIMIT_UPDATED',
+      targetType: 'User',
+      targetId,
+      details: `${target.Username} günlük puan limiti ${dailyLimit} SP olarak güncellendi.`,
+      ipAddress: clientIp,
+    });
+    const updated = db.prepare('SELECT * FROM Users WHERE Id = ? AND OrganizationId = ?').get(targetId, orgId);
+    return sendJson(req, res, 200, normalizeUser(updated));
+  }
+
   if (req.method === 'GET' && pathname === '/api/audit-logs') {
     if (currentUser.role !== 'Patron' && currentUser.role !== 'Leader') {
       return sendJson(req, res, 403, { message: 'Denetim kayıtlarını görüntüleme yetkiniz yok.' });
     }
-    const rawLimit = parseInt(searchParams.get('limit') || '100', 10);
-    const limit = Number.isInteger(rawLimit) ? Math.min(Math.max(rawLimit, 1), 300) : 100;
+    const rawLimit = parseInt(searchParams.get('limit') || '50', 10);
+    const limit = Number.isInteger(rawLimit) ? Math.min(Math.max(rawLimit, 1), 50) : 50;
 
     const rows =
       currentUser.role === 'Patron'
@@ -2006,12 +2766,42 @@ async function handleApiRequest(req, res, pathname, searchParams) {
       return sendJson(req, res, 403, { message: 'Sprint oluşturma yetkiniz bulunmuyor (CanCreateSprint izni gerekli).' });
     }
 
-    const result = db.prepare(`
-      INSERT INTO Sprints (OrganizationId, TeamId, Name, StartDate, EndDate, IsActive, IsClosed, ClosedAt)
-      VALUES (?, ?, ?, ?, ?, ?, 0, NULL)
-    `).run(orgId, teamId, name, startDate, endDate, isActive);
+    const depsCheck = validateInlineDependencies(body.dependencies, teamId, orgId, currentUser);
+    if (depsCheck.error) {
+      return sendJson(req, res, depsCheck.status || 400, { message: depsCheck.error });
+    }
 
-    const createdId = Number(result.lastInsertRowid);
+    let createdId = null;
+    db.exec('BEGIN IMMEDIATE TRANSACTION;');
+    try {
+      const result = db.prepare(`
+        INSERT INTO Sprints (OrganizationId, TeamId, Name, StartDate, EndDate, IsActive, IsClosed, ClosedAt)
+        VALUES (?, ?, ?, ?, ?, ?, 0, NULL)
+      `).run(orgId, teamId, name, startDate, endDate, isActive);
+
+      createdId = Number(result.lastInsertRowid);
+
+      for (const dep of depsCheck.items) {
+        insertDependencyWithNotifications({
+          orgId,
+          sourceTeam: teamRow,
+          sourceWorkItemId: dep.sourceWorkItemId || null,
+          sourceSprintId: createdId,
+          sourceSprintName: name,
+          targetTeamId: dep.targetTeamId,
+          targetTeamName: dep.targetTeamName,
+          description: dep.description,
+          actorUserId: currentUser.id,
+          clientIp,
+        });
+      }
+
+      db.exec('COMMIT;');
+    } catch (txErr) {
+      db.exec('ROLLBACK;');
+      throw txErr;
+    }
+
     writeAuditLog({
       organizationId: orgId,
       userId: currentUser.id,
@@ -2019,12 +2809,15 @@ async function handleApiRequest(req, res, pathname, searchParams) {
       action: 'SPRINT_CREATED',
       targetType: 'Sprint',
       targetId: createdId,
-      details: `${name} sprinti oluşturuldu.`,
+      details: `${name} sprinti oluşturuldu${depsCheck.items.length ? ` (${depsCheck.items.length} dış bağımlılık ile)` : ''}.`,
       ipAddress: clientIp,
     });
 
     const created = db.prepare('SELECT * FROM Sprints WHERE Id = ? AND OrganizationId = ?').get(createdId, orgId);
-    return sendJson(req, res, 201, normalizeSprint(created));
+    return sendJson(req, res, 201, {
+      ...normalizeSprint(created),
+      createdDependenciesCount: depsCheck.items.length,
+    });
   }
 
   const sprintCloseMatch = pathname.match(/^\/api\/sprints\/(\d+)\/close$/);
@@ -2286,13 +3079,46 @@ async function handleApiRequest(req, res, pathname, searchParams) {
       }
     }
 
-    const result = db.prepare(`
-      INSERT INTO WorkItems (OrganizationId, TeamId, SprintId, ParentId, Type, Title, Description, ExternalDependency, AcceptanceCriteria, StoryPoints, EstimatedHours, Priority, Status, AssigneeUserId, CreatedAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-    `).run(orgId, teamId, sprintId, parentId, type, title, description, externalDependency, acceptanceCriteria, storyPoints, estimatedHours, priority, status, assigneeUserId);
+    const depsCheck = validateInlineDependencies(body.dependencies, teamId, orgId, currentUser);
+    if (depsCheck.error) {
+      return sendJson(req, res, depsCheck.status || 400, { message: depsCheck.error });
+    }
 
-    const createdId = Number(result.lastInsertRowid);
-    recordActivity(createdId, 'Created', 'WorkItem', null, `${type} oluşturuldu (${status}, ${priority})`);
+    let createdId = null;
+    let sequenceNumber = 1;
+    db.exec('BEGIN IMMEDIATE TRANSACTION;');
+    try {
+      sequenceNumber = allocateNextSequenceNumber(orgId, teamId, type);
+      const result = db.prepare(`
+        INSERT INTO WorkItems (OrganizationId, TeamId, SequenceNumber, SprintId, ParentId, Type, Title, Description, ExternalDependency, AcceptanceCriteria, StoryPoints, EstimatedHours, Priority, Status, AssigneeUserId, CreatedAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      `).run(orgId, teamId, sequenceNumber, sprintId, parentId, type, title, description, externalDependency, acceptanceCriteria, storyPoints, estimatedHours, priority, status, assigneeUserId);
+
+      createdId = Number(result.lastInsertRowid);
+      const displayCode = formatDisplayCode(type, sequenceNumber);
+      recordActivity(createdId, 'Created', 'WorkItem', null, `${displayCode} oluşturuldu (${status}, ${priority})`);
+
+      for (const dep of depsCheck.items) {
+        insertDependencyWithNotifications({
+          orgId,
+          sourceTeam: teamRow,
+          sourceWorkItemId: createdId,
+          sourceWorkItemDisplay: displayCode,
+          sourceWorkItemTitle: title,
+          sourceSprintId: sprintId,
+          targetTeamId: dep.targetTeamId,
+          targetTeamName: dep.targetTeamName,
+          description: dep.description,
+          actorUserId: currentUser.id,
+          clientIp,
+        });
+      }
+
+      db.exec('COMMIT;');
+    } catch (txErr) {
+      db.exec('ROLLBACK;');
+      throw txErr;
+    }
 
     const created = db.prepare('SELECT * FROM WorkItems WHERE Id = ? AND OrganizationId = ?').get(createdId, orgId);
     return sendJson(req, res, 201, normalizeWorkItem(created));
@@ -2440,21 +3266,51 @@ async function handleApiRequest(req, res, pathname, searchParams) {
       }
     }
 
+    const depsCheck = validateInlineDependencies(body.dependencies, existing.TeamId, orgId, currentUser);
+    if (depsCheck.error) {
+      return sendJson(req, res, depsCheck.status || 400, { message: depsCheck.error });
+    }
+
     // ZORUNLU KAPATMA KİLİDİ: Çözülmemiş dış bağımlılığı olan UserStory Closed yapılamaz!
     if (existing.Type === 'UserStory' && status === 'Closed' && existing.Status !== 'Closed') {
-      const unresolvedCount = getUnresolvedDependencyCount(id, orgId);
+      const unresolvedCount = getUnresolvedDependencyCount(id, orgId) + depsCheck.items.length;
       if (unresolvedCount > 0) {
-        return sendJson(req, res, 400, {
-          message: `Bu User Story üzerinde henüz çözülmemiş ${unresolvedCount} adet dış bağımlılık bulunuyor. Hedef birim bağımlılığı 'Resolved' olarak işaretlemeden kapatılamaz.`,
+        return sendJson(req, res, 409, {
+          message: DEPENDENCY_CLOSE_LOCK_MESSAGE,
         });
       }
     }
 
-    db.prepare(`
-      UPDATE WorkItems
-      SET Title = ?, Description = ?, Status = ?, Priority = ?, SprintId = ?, ParentId = ?, ExternalDependency = ?, AcceptanceCriteria = ?, StoryPoints = ?, EstimatedHours = ?, AssigneeUserId = ?
-      WHERE Id = ? AND OrganizationId = ?
-    `).run(title, description, status, priority, sprintId, parentId, externalDependency, acceptanceCriteria, storyPoints, estimatedHours, assigneeUserId, id, orgId);
+    const existingDisplayCode = formatDisplayCode(existing.Type, Number(existing.SequenceNumber || existing.Id));
+    db.exec('BEGIN IMMEDIATE TRANSACTION;');
+    try {
+      db.prepare(`
+        UPDATE WorkItems
+        SET Title = ?, Description = ?, Status = ?, Priority = ?, SprintId = ?, ParentId = ?, ExternalDependency = ?, AcceptanceCriteria = ?, StoryPoints = ?, EstimatedHours = ?, AssigneeUserId = ?
+        WHERE Id = ? AND OrganizationId = ?
+      `).run(title, description, status, priority, sprintId, parentId, externalDependency, acceptanceCriteria, storyPoints, estimatedHours, assigneeUserId, id, orgId);
+
+      for (const dep of depsCheck.items) {
+        insertDependencyWithNotifications({
+          orgId,
+          sourceTeam: teamRow,
+          sourceWorkItemId: id,
+          sourceWorkItemDisplay: existingDisplayCode,
+          sourceWorkItemTitle: title,
+          sourceSprintId: sprintId,
+          targetTeamId: dep.targetTeamId,
+          targetTeamName: dep.targetTeamName,
+          description: dep.description,
+          actorUserId: currentUser.id,
+          clientIp,
+        });
+      }
+
+      db.exec('COMMIT;');
+    } catch (txErr) {
+      db.exec('ROLLBACK;');
+      throw txErr;
+    }
 
     if (existing.Status !== status) {
       recordActivity(id, 'Updated', 'Status', existing.Status, status);
@@ -2593,17 +3449,31 @@ async function handleApiRequest(req, res, pathname, searchParams) {
       const userStories = storiesByUser.get(m.Id) || [];
       const openStories = userStories.filter((s) => s.status !== 'Closed');
       const completedStories = userStories.filter((s) => s.status === 'Closed');
-      const activeSprintPoints = activeSprint
-        ? userStories
-            .filter((s) => s.sprintId === activeSprint.Id)
-            .reduce((sum, s) => sum + (Number(s.storyPoints) || 0), 0)
-        : 0;
+      const periodStories = activeSprint
+        ? userStories.filter((s) => s.sprintId === activeSprint.Id)
+        : userStories;
+      const assignedPoints = periodStories.reduce((sum, s) => sum + (Number(s.storyPoints) || 0), 0);
+      const completedPoints = periodStories
+        .filter((s) => s.status === 'Closed' && s.unresolvedDependencyCount === 0)
+        .reduce((sum, s) => sum + (Number(s.storyPoints) || 0), 0);
+      const completionPercent = assignedPoints > 0
+        ? Math.min(100, Math.round((completedPoints / assignedPoints) * 100))
+        : null;
+
       const progress = evaluateLowProgressForUser(m);
-      let dailyStatus = 'Hedefte';
-      if (progress.hasWarning) {
+      const effectiveDailyLimit = assignedPoints > 0 ? Math.min(progress.dailyLimit, assignedPoints) : 0;
+
+      let dailyStatus = 'Devam Ediyor';
+      if (assignedPoints === 0) {
+        dailyStatus = 'Atanmış İş Yok';
+      } else if (completedPoints >= assignedPoints) {
+        dailyStatus = 'Tamamlandı';
+      } else if (progress.hasWarning) {
         dailyStatus = 'Uyarı';
-      } else if (progress.todayPoints < progress.dailyLimit) {
+      } else if (progress.todayPoints < effectiveDailyLimit) {
         dailyStatus = 'Limit Altında';
+      } else {
+        dailyStatus = 'Hedefte';
       }
 
       return {
@@ -2612,15 +3482,21 @@ async function handleApiRequest(req, res, pathname, searchParams) {
         username: m.Username,
         role: m.Role,
         dailyLimit: progress.dailyLimit,
+        effectiveDailyLimit,
+        assignedPoints,
+        completedPoints,
+        completionPercent,
         completedTodayPoints: progress.todayPoints,
         activeStoryCount: openStories.length,
         completedStoryCount: completedStories.length,
-        activeSprintPoints,
+        activeSprintPoints: assignedPoints,
         consecutiveBelowLimitDays: progress.consecutiveBelowDays,
         hasLowProgressWarning: progress.hasWarning,
         dailyStatus,
         openStories: openStories.map((s) => ({
           id: s.id,
+          sequenceNumber: s.sequenceNumber,
+          displayCode: s.displayCode,
           title: s.title,
           status: s.status,
           priority: s.priority,
@@ -2641,6 +3517,472 @@ async function handleApiRequest(req, res, pathname, searchParams) {
   }
 
   // ----------------------------------------------------
+  // ORGANIZATION-WIDE TRANSPARENCY SUMMARY (Read-Only, Batched, No N+1)
+  // ----------------------------------------------------
+  if (req.method === 'GET' && pathname === '/api/organizations/transparency-summary') {
+    const rawPeriod = String(searchParams.get('period') || searchParams.get('range') || 'active').toLowerCase();
+    const period = rawPeriod === '14d' ? '14d' : rawPeriod === '7d' ? '7d' : 'active';
+
+    const orgRow = db.prepare('SELECT Id, Name FROM Organizations WHERE Id = ?').get(orgId);
+    if (!orgRow) {
+      return sendJson(req, res, 404, { message: 'Organizasyon bulunamadı.' });
+    }
+
+    const teamRows = db
+      .prepare('SELECT Id, Name, IconColor FROM Teams WHERE OrganizationId = ? ORDER BY CreatedAt ASC, Id ASC')
+      .all(orgId);
+
+    const userRows = db
+      .prepare(
+        "SELECT Id, TeamId, FullName, Username, Role, DailyLimit, CreatedAt FROM Users WHERE OrganizationId = ? AND IsActive = 1 AND TeamId IS NOT NULL ORDER BY CASE Role WHEN 'Leader' THEN 0 ELSE 1 END, FullName ASC"
+      )
+      .all(orgId);
+
+    const openSprintRows = db
+      .prepare('SELECT Id, TeamId, Name, IsActive, StartDate FROM Sprints WHERE OrganizationId = ? AND IsClosed = 0 ORDER BY IsActive DESC, StartDate DESC')
+      .all(orgId);
+
+    const storyRows = db
+      .prepare("SELECT Id, TeamId, SprintId, Status, StoryPoints, AssigneeUserId FROM WorkItems WHERE OrganizationId = ? AND Type = 'UserStory'")
+      .all(orgId);
+
+    const unresolvedDepRows = db
+      .prepare("SELECT SourceTeamId, SourceWorkItemId FROM WorkItemDependencies WHERE OrganizationId = ? AND Status != 'Resolved'")
+      .all(orgId);
+
+    const workdays = getLastNWorkdays(3);
+    const todayStr = workdays[0];
+    const oldestWorkdayStr = workdays[workdays.length - 1];
+    const oldestWorkdayStart = new Date(`${oldestWorkdayStr}T00:00:00Z`).getTime();
+
+    const datePlaceholders = workdays.map(() => '?').join(',');
+    const logRows = db
+      .prepare(
+        `SELECT UserId, Date, CompletedPoints, DailyLimit FROM DailyProgressLogs WHERE OrganizationId = ? AND Date IN (${datePlaceholders})`
+      )
+      .all(orgId, ...workdays);
+
+    const activeSprintByTeam = new Map();
+    for (const s of openSprintRows) {
+      if (!activeSprintByTeam.has(s.TeamId)) activeSprintByTeam.set(s.TeamId, s);
+    }
+
+    const usersByTeam = new Map();
+    for (const u of userRows) {
+      if (!usersByTeam.has(u.TeamId)) usersByTeam.set(u.TeamId, []);
+      usersByTeam.get(u.TeamId).push(u);
+    }
+
+    const storiesByTeam = new Map();
+    for (const st of storyRows) {
+      if (!storiesByTeam.has(st.TeamId)) storiesByTeam.set(st.TeamId, []);
+      storiesByTeam.get(st.TeamId).push(st);
+    }
+
+    const unresolvedCountByStory = new Map();
+    const unresolvedDepsByTeam = new Map();
+    for (const d of unresolvedDepRows) {
+      unresolvedDepsByTeam.set(d.SourceTeamId, (unresolvedDepsByTeam.get(d.SourceTeamId) || 0) + 1);
+      if (d.SourceWorkItemId) {
+        unresolvedCountByStory.set(d.SourceWorkItemId, (unresolvedCountByStory.get(d.SourceWorkItemId) || 0) + 1);
+      }
+    }
+
+    const logsByUserDate = new Map();
+    for (const l of logRows) {
+      logsByUserDate.set(`${l.UserId}:${l.Date}`, l);
+    }
+
+    let orgAssignedPoints = 0;
+    let orgCompletedPoints = 0;
+    let totalMembers = 0;
+    let totalActiveUserStories = 0;
+    let totalCompletedUserStories = 0;
+    let totalBlockedDependencies = 0;
+    let totalOnTrackMembers = 0;
+    let totalAttentionMembers = 0;
+    let totalNoWorkMembers = 0;
+
+    const teams = teamRows.map((team) => {
+      const teamUsers = usersByTeam.get(team.Id) || [];
+      const teamStoriesAll = storiesByTeam.get(team.Id) || [];
+      const activeSprint = activeSprintByTeam.get(team.Id) || null;
+      const scopedStories = period === 'active' && activeSprint
+        ? teamStoriesAll.filter((s) => s.SprintId === activeSprint.Id)
+        : teamStoriesAll;
+
+      const storiesByUser = new Map();
+      for (const s of scopedStories) {
+        if (s.AssigneeUserId) {
+          if (!storiesByUser.has(s.AssigneeUserId)) storiesByUser.set(s.AssigneeUserId, []);
+          storiesByUser.get(s.AssigneeUserId).push(s);
+        }
+      }
+
+      let teamAssignedPoints = 0;
+      let teamCompletedPoints = 0;
+      let onTrackMembersCount = 0;
+      let attentionMembersCount = 0;
+      let noWorkMembersCount = 0;
+
+      for (const m of teamUsers) {
+        const periodStories = storiesByUser.get(m.Id) || [];
+        const assignedPoints = periodStories.reduce((sum, s) => sum + Math.max(0, Number(s.StoryPoints) || 0), 0);
+        const completedPoints = periodStories
+          .filter((s) => s.Status === 'Closed' && (unresolvedCountByStory.get(s.Id) || 0) === 0)
+          .reduce((sum, s) => sum + Math.max(0, Number(s.StoryPoints) || 0), 0);
+
+        const configuredLimit = Number(m.DailyLimit) > 0 ? Number(m.DailyLimit) : 5;
+        const effectiveLimit = assignedPoints > 0 ? Math.min(configuredLimit, assignedPoints) : 0;
+        const todayLog = logsByUserDate.get(`${m.Id}:${todayStr}`);
+        const todayPoints = todayLog ? Math.max(0, Number(todayLog.CompletedPoints) || 0) : 0;
+
+        const hasAllThree = workdays.every((d) => logsByUserDate.has(`${m.Id}:${d}`));
+        const createdAtMs = m.CreatedAt ? Date.parse(String(m.CreatedAt).includes('T') ? m.CreatedAt : `${String(m.CreatedAt).replace(' ', 'T')}Z`) : Date.now();
+        const userExistedFullWindow = Number.isFinite(createdAtMs) && createdAtMs <= oldestWorkdayStart;
+        const allThreeBelow = workdays.every((d) => {
+          const entry = logsByUserDate.get(`${m.Id}:${d}`);
+          if (entry) {
+            const entryLimit = Number(entry.DailyLimit) > 0 ? Number(entry.DailyLimit) : configuredLimit;
+            return (Number(entry.CompletedPoints) || 0) < Math.min(entryLimit, assignedPoints);
+          }
+          return userExistedFullWindow;
+        });
+        const isWarning = assignedPoints > 0
+          && completedPoints < assignedPoints
+          && m.Role !== 'Patron'
+          && (hasAllThree || userExistedFullWindow)
+          && allThreeBelow;
+
+        if (assignedPoints === 0) {
+          noWorkMembersCount += 1;
+        } else if (completedPoints >= assignedPoints) {
+          onTrackMembersCount += 1;
+        } else if (isWarning) {
+          attentionMembersCount += 1;
+        } else if (effectiveLimit > 0 && todayPoints >= effectiveLimit) {
+          onTrackMembersCount += 1;
+        }
+
+        teamAssignedPoints += assignedPoints;
+        teamCompletedPoints += completedPoints;
+      }
+
+      const completionRate = teamAssignedPoints > 0
+        ? Math.min(100, Math.round((teamCompletedPoints / teamAssignedPoints) * 100))
+        : null;
+      const statusLabel = teamAssignedPoints === 0
+        ? 'Atanmış İş Yok'
+        : teamCompletedPoints >= teamAssignedPoints
+          ? 'Tamamlandı'
+          : 'Aktif';
+
+      const activeUserStoriesCount = scopedStories.filter((s) => s.Status !== 'Closed').length;
+      const completedUserStoriesCount = scopedStories.filter((s) => s.Status === 'Closed').length;
+      const blockedDependenciesCount = unresolvedDepsByTeam.get(team.Id) || 0;
+      const leader = teamUsers.find((u) => u.Role === 'Leader') || null;
+      const leaderName = leader ? (leader.FullName || leader.Username) : null;
+      const isOwnTeam = Boolean(currentUser.teamId && Number(currentUser.teamId) === Number(team.Id));
+
+      orgAssignedPoints += teamAssignedPoints;
+      orgCompletedPoints += teamCompletedPoints;
+      totalMembers += teamUsers.length;
+      totalActiveUserStories += activeUserStoriesCount;
+      totalCompletedUserStories += completedUserStoriesCount;
+      totalBlockedDependencies += blockedDependenciesCount;
+      totalOnTrackMembers += onTrackMembersCount;
+      totalAttentionMembers += attentionMembersCount;
+      totalNoWorkMembers += noWorkMembersCount;
+
+      return {
+        teamId: team.Id,
+        teamName: team.Name,
+        color: team.IconColor || '#0078D4',
+        memberCount: teamUsers.length,
+        activeSprintName: activeSprint ? activeSprint.Name : null,
+        totalAssignedPoints: teamAssignedPoints,
+        totalCompletedPoints: teamCompletedPoints,
+        completionRate,
+        statusLabel,
+        activeUserStoriesCount,
+        completedUserStoriesCount,
+        blockedDependenciesCount,
+        onTrackMembersCount,
+        attentionMembersCount,
+        noWorkMembersCount,
+        leaderName,
+        isOwnTeam,
+      };
+    });
+
+    const orgCompletionRate = orgAssignedPoints > 0
+      ? Math.min(100, Math.round((orgCompletedPoints / orgAssignedPoints) * 100))
+      : null;
+
+    return sendJson(req, res, 200, {
+      organizationId: orgRow.Id,
+      organizationName: orgRow.Name,
+      period,
+      kpis: {
+        totalTeams: teams.length,
+        totalMembers,
+        orgAssignedPoints,
+        orgCompletedPoints,
+        orgCompletionRate,
+        totalActiveUserStories,
+        totalCompletedUserStories,
+        totalBlockedDependencies,
+        onTrackMembersCount: totalOnTrackMembers,
+        attentionMembersCount: totalAttentionMembers,
+        noWorkMembersCount: totalNoWorkMembers,
+      },
+      teams,
+    });
+  }
+
+  // ----------------------------------------------------
+  // TEAM TRANSPARENCY SUMMARY (KPIs + CHARTS + TREND)
+  // Same-organization users may view any team's read-only summary; cross-org returns 404.
+  // ----------------------------------------------------
+  const teamTransparencyMatch = pathname.match(/^\/api\/teams\/(\d+)\/transparency-summary$/);
+  if (req.method === 'GET' && teamTransparencyMatch) {
+    const teamId = parseInt(teamTransparencyMatch[1], 10);
+    const teamRow = db.prepare('SELECT * FROM Teams WHERE Id = ? AND OrganizationId = ?').get(teamId, orgId);
+    if (!teamRow) {
+      return sendJson(req, res, 404, { message: `ID'si ${teamId} olan ekip bulunamadı.` });
+    }
+    const hasTeamAccess = canAccessTeam(currentUser, teamRow);
+    const isOwnTeam = Boolean(currentUser.teamId && Number(currentUser.teamId) === teamId);
+
+    const rawRange = String(searchParams.get('period') || searchParams.get('range') || 'sprint').toLowerCase();
+    const range = rawRange === '14d' ? '14d' : rawRange === '7d' ? '7d' : 'sprint';
+    const trendDaysCount = range === '14d' ? 14 : 7;
+
+    if (hasTeamAccess) {
+      evaluateLowProgressForTeam(orgId, teamId);
+    }
+
+    const memberRows = db
+      .prepare("SELECT Id, OrganizationId, TeamId, FullName, Username, Role, DailyLimit, IsActive, CreatedAt FROM Users WHERE OrganizationId = ? AND TeamId = ? AND IsActive = 1 ORDER BY CASE Role WHEN 'Leader' THEN 0 ELSE 1 END, FullName ASC")
+      .all(orgId, teamId);
+
+    const activeSprint = db
+      .prepare('SELECT * FROM Sprints WHERE OrganizationId = ? AND TeamId = ? AND IsClosed = 0 ORDER BY IsActive DESC, StartDate DESC LIMIT 1')
+      .get(orgId, teamId);
+
+    const teamStories = db
+      .prepare("SELECT * FROM WorkItems WHERE OrganizationId = ? AND TeamId = ? AND Type = 'UserStory' ORDER BY Id DESC")
+      .all(orgId, teamId);
+
+    const normalizedStories = teamStories.map(normalizeWorkItem);
+    const scopedStories = range === 'sprint' && activeSprint
+      ? normalizedStories.filter((s) => s.sprintId === activeSprint.Id)
+      : normalizedStories;
+
+    const statusBreakdown = {
+      New: 0,
+      Undone: 0,
+      Testing: 0,
+      Blocked: 0,
+      Closed: 0,
+    };
+    for (const s of scopedStories) {
+      if (Object.prototype.hasOwnProperty.call(statusBreakdown, s.status)) {
+        statusBreakdown[s.status] += 1;
+      }
+    }
+
+    const storiesByUser = new Map();
+    const scopedByUser = new Map();
+    let unassignedOpenStoriesCount = 0;
+
+    for (const s of normalizedStories) {
+      if (s.assigneeUserId) {
+        if (!storiesByUser.has(s.assigneeUserId)) storiesByUser.set(s.assigneeUserId, []);
+        storiesByUser.get(s.assigneeUserId).push(s);
+      } else if (s.status !== 'Closed') {
+        unassignedOpenStoriesCount += 1;
+      }
+    }
+
+    for (const s of scopedStories) {
+      if (s.assigneeUserId) {
+        if (!scopedByUser.has(s.assigneeUserId)) scopedByUser.set(s.assigneeUserId, []);
+        scopedByUser.get(s.assigneeUserId).push(s);
+      }
+    }
+
+    let totalAssignedPoints = 0;
+    let totalCompletedPoints = 0;
+    let onTrackMembersCount = 0;
+    let attentionMembersCount = 0;
+    let noWorkMembersCount = 0;
+    let teamDailyTargetPoints = 0;
+
+    const members = memberRows.map((m) => {
+      const userAllStories = storiesByUser.get(m.Id) || [];
+      const periodStories = scopedByUser.get(m.Id) || [];
+      const openStories = periodStories.filter((s) => s.status !== 'Closed');
+      const completedStories = periodStories.filter((s) => s.status === 'Closed');
+      const assignedPoints = periodStories.reduce((sum, s) => sum + Math.max(0, Number(s.storyPoints) || 0), 0);
+      const completedPoints = periodStories
+        .filter((s) => s.status === 'Closed' && s.unresolvedDependencyCount === 0)
+        .reduce((sum, s) => sum + Math.max(0, Number(s.storyPoints) || 0), 0);
+      const completionRate = assignedPoints > 0
+        ? Math.min(100, Math.round((completedPoints / assignedPoints) * 100))
+        : null;
+      const blockedDependenciesCount = periodStories.reduce(
+        (sum, s) => sum + Math.max(0, Number(s.unresolvedDependencyCount) || 0),
+        0
+      );
+
+      const progress = evaluateLowProgressForUser(m);
+      const effectiveLimit = assignedPoints > 0 ? Math.min(progress.dailyLimit, assignedPoints) : 0;
+
+      let statusLabel = 'İlerliyor';
+      if (assignedPoints === 0) {
+        statusLabel = 'Atanmış İş Yok';
+        noWorkMembersCount += 1;
+      } else if (completedPoints >= assignedPoints) {
+        statusLabel = 'Tamamlandı';
+        onTrackMembersCount += 1;
+      } else if (progress.hasWarning) {
+        statusLabel = 'Dikkat';
+        attentionMembersCount += 1;
+      } else if (effectiveLimit > 0 && progress.todayPoints >= effectiveLimit) {
+        statusLabel = 'Hedefte';
+        onTrackMembersCount += 1;
+      } else {
+        statusLabel = 'İlerliyor';
+      }
+
+      totalAssignedPoints += assignedPoints;
+      totalCompletedPoints += completedPoints;
+      teamDailyTargetPoints += effectiveLimit;
+
+      const storyDto = (s) => ({
+        id: s.id,
+        sequenceNumber: s.sequenceNumber,
+        displayCode: s.displayCode,
+        title: s.title,
+        status: s.status,
+        priority: s.priority,
+        storyPoints: s.storyPoints ?? 0,
+        sprintId: s.sprintId,
+        unresolvedDependencyCount: s.unresolvedDependencyCount ?? 0,
+      });
+
+      return {
+        id: m.Id,
+        userId: m.Id,
+        teamId: m.TeamId,
+        fullName: m.FullName,
+        username: m.Username,
+        role: m.Role,
+        dailyLimit: progress.dailyLimit,
+        effectiveLimit,
+        effectiveDailyLimit: effectiveLimit,
+        assignedPoints,
+        completedPoints,
+        completionRate,
+        completionPercent: completionRate,
+        completedTodayPoints: progress.todayPoints,
+        statusLabel,
+        dailyStatus: statusLabel,
+        hasLowProgressWarning: progress.hasWarning,
+        activeStories: openStories.length,
+        activeStoryCount: openStories.length,
+        completedStories: completedStories.length,
+        completedStoryCount: completedStories.length,
+        blockedDependenciesCount,
+        openStories: openStories.map(storyDto),
+        recentStories: (periodStories.length > 0 ? periodStories : userAllStories).slice(0, 4).map(storyDto),
+      };
+    });
+
+    const overallCompletionRate = totalAssignedPoints > 0
+      ? Math.min(100, Math.round((totalCompletedPoints / totalAssignedPoints) * 100))
+      : null;
+    const activeUserStoriesCount = scopedStories.filter((s) => s.status !== 'Closed').length;
+    const blockedStoriesCount = scopedStories.filter(
+      (s) => s.status === 'Blocked' || (Number(s.unresolvedDependencyCount) || 0) > 0
+    ).length;
+    const assignedMembersCount = members.filter((m) => m.assignedPoints > 0).length;
+
+    const workdays = getLastNWorkdays(trendDaysCount);
+    const memberIds = memberRows.map((m) => m.Id);
+    const trendTotals = new Map();
+    if (memberIds.length > 0 && workdays.length > 0) {
+      const userPlaceholders = memberIds.map(() => '?').join(',');
+      const datePlaceholders = workdays.map(() => '?').join(',');
+      const trendRows = db
+        .prepare(`
+          SELECT Date, SUM(CompletedPoints) AS CompletedPoints
+          FROM DailyProgressLogs
+          WHERE OrganizationId = ?
+            AND UserId IN (${userPlaceholders})
+            AND Date IN (${datePlaceholders})
+          GROUP BY Date
+        `)
+        .all(orgId, ...memberIds, ...workdays);
+      for (const r of trendRows) {
+        trendTotals.set(r.Date, Math.max(0, Number(r.CompletedPoints || 0)));
+      }
+    }
+
+    const progressTrend = workdays.map((isoDate) => {
+      const dt = new Date(`${isoDate}T00:00:00Z`);
+      const label = Number.isNaN(dt.getTime())
+        ? isoDate
+        : dt.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', timeZone: 'UTC' });
+      return {
+        date: isoDate,
+        label,
+        completedPoints: trendTotals.get(isoDate) || 0,
+        targetPoints: teamDailyTargetPoints,
+      };
+    });
+    const hasTrendActivity = progressTrend.some((p) => p.completedPoints > 0);
+
+    return sendJson(req, res, 200, {
+      teamId,
+      teamName: teamRow.Name,
+      color: teamRow.IconColor || '#0078D4',
+      isReadOnly: !hasTeamAccess,
+      isOwnTeam,
+      range,
+      dailyDate: getIsoDateStr(),
+      activeSprint: activeSprint
+        ? {
+            id: activeSprint.Id,
+            name: activeSprint.Name,
+            startDate: activeSprint.StartDate,
+            endDate: activeSprint.EndDate,
+            isActive: Boolean(activeSprint.IsActive),
+          }
+        : null,
+      kpis: {
+        totalAssignedPoints,
+        totalCompletedPoints,
+        overallCompletionRate,
+        activeUserStoriesCount,
+        testingStoriesCount: statusBreakdown.Testing,
+        undoneStoriesCount: statusBreakdown.Undone,
+        blockedStoriesCount,
+        onTrackMembersCount,
+        attentionMembersCount,
+        noWorkMembersCount,
+        assignedMembersCount,
+        unassignedOpenStoriesCount,
+      },
+      statusBreakdown,
+      members,
+      progressTrend,
+      hasTrendActivity,
+    });
+  }
+
+  // ----------------------------------------------------
   // CROSS-TEAM DEPENDENCIES (Strictly scoped to OrganizationId)
   // ----------------------------------------------------
   const teamDepsMatch = pathname.match(/^\/api\/teams\/(\d+)\/dependencies$/);
@@ -2656,16 +3998,19 @@ async function handleApiRequest(req, res, pathname, searchParams) {
 
     const baseSelect = `
       SELECT d.*,
+        w.SequenceNumber AS SourceWorkItemSequenceNumber,
         w.Title AS SourceWorkItemTitle,
         w.Type AS SourceWorkItemType,
         w.Status AS SourceWorkItemStatus,
+        sp.Name AS SourceSprintName,
         st.Name AS SourceTeamName,
         st.IconColor AS SourceTeamColor,
         tt.Name AS TargetTeamName,
         tt.IconColor AS TargetTeamColor,
         ru.FullName AS ResolvedByName
       FROM WorkItemDependencies d
-      INNER JOIN WorkItems w ON w.Id = d.SourceWorkItemId AND w.OrganizationId = d.OrganizationId
+      LEFT JOIN WorkItems w ON w.Id = d.SourceWorkItemId AND w.OrganizationId = d.OrganizationId
+      LEFT JOIN Sprints sp ON sp.Id = d.SourceSprintId AND sp.OrganizationId = d.OrganizationId
       INNER JOIN Teams st ON st.Id = d.SourceTeamId AND st.OrganizationId = d.OrganizationId
       INNER JOIN Teams tt ON tt.Id = d.TargetTeamId AND tt.OrganizationId = d.OrganizationId
       LEFT JOIN Users ru ON ru.Id = d.ResolvedByUserId AND ru.OrganizationId = d.OrganizationId
@@ -2710,8 +4055,11 @@ async function handleApiRequest(req, res, pathname, searchParams) {
     if (targetTeamId === Number(item.TeamId)) {
       return sendJson(req, res, 400, { message: 'Bağımlılık aynı ekibe değil farklı bir birime tanımlanmalıdır.' });
     }
-    if (description.length < 2 || description.length > 1000) {
-      return sendJson(req, res, 400, { message: 'Bağımlılık açıklaması 2 ile 1000 karakter arasında olmalıdır.' });
+    if (description.length < 1) {
+      return sendJson(req, res, 400, { message: DEPENDENCY_DESCRIPTION_REQUIRED_MESSAGE });
+    }
+    if (description.length > 1000) {
+      return sendJson(req, res, 400, { message: DEPENDENCY_DESCRIPTION_MAX_MESSAGE });
     }
 
     const targetTeam = db.prepare('SELECT * FROM Teams WHERE Id = ? AND OrganizationId = ?').get(targetTeamId, orgId);
@@ -2719,38 +4067,19 @@ async function handleApiRequest(req, res, pathname, searchParams) {
       return sendJson(req, res, 404, { message: 'Seçilen hedef birim şirketinizde bulunamadı.' });
     }
 
-    const result = db.prepare(`
-      INSERT INTO WorkItemDependencies (OrganizationId, SourceWorkItemId, SourceTeamId, TargetTeamId, Description, Status, CreatedAt)
-      VALUES (?, ?, ?, ?, ?, 'Pending', datetime('now'))
-    `).run(orgId, workItemId, item.TeamId, targetTeamId, description);
-
-    const depId = Number(result.lastInsertRowid);
-    recordActivity(workItemId, 'Created', 'ExternalDependency', null, `${targetTeam.Name} birimine bağımlılık eklendi: ${description.slice(0, 120)}`);
-
-    // Hedef birimin Leader kullanıcılarına bildirim gönder
-    const targetLeaders = db
-      .prepare("SELECT Id FROM Users WHERE OrganizationId = ? AND TeamId = ? AND Role = 'Leader' AND IsActive = 1")
-      .all(orgId, targetTeamId);
-    for (const leader of targetLeaders) {
-      createNotification({
-        organizationId: orgId,
-        userId: leader.Id,
-        type: 'DependencyCreated',
-        title: `Yeni Gelen Bağımlılık: ${sourceTeam.Name}`,
-        message: `${sourceTeam.Name} ekibi #${item.id ?? item.Id} (${item.Title}) için biriminizden destek bekliyor: ${description.slice(0, 160)}`,
-        relatedWorkItemId: workItemId,
-      });
-    }
-
-    writeAuditLog({
-      organizationId: orgId,
-      userId: currentUser.id,
-      teamId: item.TeamId,
-      action: 'DEPENDENCY_CREATED',
-      targetType: 'WorkItemDependency',
-      targetId: depId,
-      details: `#${workItemId} için ${targetTeam.Name} birimine bağımlılık oluşturuldu.`,
-      ipAddress: clientIp,
+    const itemDisplay = formatDisplayCode(item.Type, Number(item.SequenceNumber || item.Id));
+    const depId = insertDependencyWithNotifications({
+      orgId,
+      sourceTeam,
+      sourceWorkItemId: workItemId,
+      sourceWorkItemDisplay: itemDisplay,
+      sourceWorkItemTitle: item.Title,
+      sourceSprintId: item.SprintId || null,
+      targetTeamId,
+      targetTeamName: targetTeam.Name,
+      description,
+      actorUserId: currentUser.id,
+      clientIp,
     });
 
     const created = getDependencyByIdWithJoins(depId, orgId);
@@ -2784,7 +4113,7 @@ async function handleApiRequest(req, res, pathname, searchParams) {
         ipAddress: clientIp,
       });
       return sendJson(req, res, 403, {
-        message: 'Bu bağımlılığı yalnızca hedef birimin yetkilisi veya Patron güncelleyebilir. Kaynak birim kendi bağımlılığını tek taraflı kapatamaz.',
+        message: DEPENDENCY_FORBIDDEN_UPDATE_MESSAGE,
       });
     }
 
@@ -2808,13 +4137,30 @@ async function handleApiRequest(req, res, pathname, searchParams) {
       `).run(nextStatus, depId, orgId);
     }
 
-    recordActivity(dep.SourceWorkItemId, 'Updated', 'ExternalDependency', dep.Status, nextStatus);
+    if (dep.SourceWorkItemId) {
+      recordActivity(dep.SourceWorkItemId, 'Updated', 'ExternalDependency', dep.Status, nextStatus);
+    }
 
     // Kaynak ekibin liderine ve (varsa) sorumlu kişiye bildirim
     const sourceLeaders = db
       .prepare("SELECT Id FROM Users WHERE OrganizationId = ? AND TeamId = ? AND Role = 'Leader' AND IsActive = 1")
       .all(orgId, dep.SourceTeamId);
-    const sourceItem = db.prepare('SELECT Title, AssigneeUserId FROM WorkItems WHERE Id = ? AND OrganizationId = ?').get(dep.SourceWorkItemId, orgId);
+    const sourceItem = dep.SourceWorkItemId
+      ? db.prepare('SELECT SequenceNumber, Type, Title, AssigneeUserId FROM WorkItems WHERE Id = ? AND OrganizationId = ?').get(dep.SourceWorkItemId, orgId)
+      : null;
+    const sourceSprint = dep.SourceSprintId
+      ? db.prepare('SELECT Name FROM Sprints WHERE Id = ? AND OrganizationId = ?').get(dep.SourceSprintId, orgId)
+      : null;
+    const statusLabelMap = {
+      Pending: 'Onay Bekliyor',
+      InProgress: 'İşlemde',
+      Resolved: 'Tamamlandı',
+      Rejected: 'Reddedildi',
+    };
+    const contextLabel = sourceItem
+      ? `${formatDisplayCode(sourceItem.Type, Number(sourceItem.SequenceNumber || dep.SourceWorkItemId))} (${sourceItem.Title})`
+      : `${sourceSprint ? sourceSprint.Name : `Sprint #${dep.SourceSprintId}`}`;
+
     const recipients = new Set(sourceLeaders.map((l) => l.Id));
     if (sourceItem && sourceItem.AssigneeUserId) recipients.add(Number(sourceItem.AssigneeUserId));
     recipients.delete(currentUser.id);
@@ -2824,9 +4170,9 @@ async function handleApiRequest(req, res, pathname, searchParams) {
         organizationId: orgId,
         userId: recipientId,
         type: nextStatus === 'Resolved' ? 'DependencyResolved' : 'DependencyUpdated',
-        title: nextStatus === 'Resolved' ? 'Dış Bağımlılık Çözüldü' : 'Dış Bağımlılık Güncellendi',
-        message: `#${dep.SourceWorkItemId} (${sourceItem ? sourceItem.Title : ''}) için beklenen bağımlılık durumu '${nextStatus}' olarak güncellendi.`,
-        relatedWorkItemId: dep.SourceWorkItemId,
+        title: nextStatus === 'Resolved' ? 'Dış Bağımlılık Tamamlandı' : 'Dış Bağımlılık Güncellendi',
+        message: `${contextLabel} için beklenen bağımlılık durumu '${statusLabelMap[nextStatus] || nextStatus}' olarak güncellendi.`,
+        relatedWorkItemId: dep.SourceWorkItemId || null,
       });
     }
 
@@ -2844,7 +4190,9 @@ async function handleApiRequest(req, res, pathname, searchParams) {
     const updated = getDependencyByIdWithJoins(depId, orgId);
     return sendJson(req, res, 200, {
       ...normalizeDependency(updated),
-      sourceWorkItemUnresolvedCount: getUnresolvedDependencyCount(dep.SourceWorkItemId, orgId),
+      sourceWorkItemUnresolvedCount: dep.SourceWorkItemId
+        ? getUnresolvedDependencyCount(dep.SourceWorkItemId, orgId)
+        : 0,
     });
   }
 
@@ -2892,13 +4240,765 @@ async function handleApiRequest(req, res, pathname, searchParams) {
     });
   }
 
+  // ----------------------------------------------------
+  // ENCRYPTED THREADED MESSAGING ENDPOINTS (AES-256-GCM)
+  // ----------------------------------------------------
+  if (req.method === 'GET' && pathname === '/api/messages/unread-count') {
+    return sendJson(req, res, 200, getUnreadMessageCounts(orgId, currentUser.id));
+  }
+
+  if (req.method === 'GET' && pathname === '/api/messages/autocomplete') {
+    const type = String(searchParams.get('type') || 'user').toLowerCase();
+    const rawQ = String(searchParams.get('q') || '').trim().toLowerCase();
+    const safeLike = `%${rawQ}%`;
+
+    if (type === 'workitem') {
+      const wiRows = db
+        .prepare(`
+          SELECT w.Id, w.TeamId, w.SequenceNumber, w.Type, w.Title, w.Status, w.Priority, t.Name AS TeamName
+          FROM WorkItems w
+          LEFT JOIN Teams t ON t.Id = w.TeamId AND t.OrganizationId = w.OrganizationId
+          WHERE w.OrganizationId = ?
+            AND (
+              ? = ''
+              OR LOWER(w.Title) LIKE ?
+              OR CAST(w.SequenceNumber AS TEXT) LIKE ?
+              OR LOWER(w.Type) LIKE ?
+              OR LOWER(t.Name) LIKE ?
+            )
+          ORDER BY w.Id DESC
+          LIMIT 20
+        `)
+        .all(orgId, rawQ, safeLike, safeLike, safeLike, safeLike);
+
+      return sendJson(
+        req,
+        res,
+        200,
+        wiRows.slice(0, 12).map((w) => ({
+          id: w.Id,
+          teamId: w.TeamId,
+          teamName: w.TeamName || '',
+          type: w.Type,
+          sequenceNumber: w.SequenceNumber || w.Id,
+          displayCode: formatDisplayCode(w.Type, w.SequenceNumber || w.Id),
+          mentionToken: buildWorkItemMessageTag(w.Type, w.SequenceNumber || w.Id),
+          title: w.Title,
+          status: w.Status,
+          priority: w.Priority || 'Medium',
+        }))
+      );
+    }
+
+    const userRows = db
+      .prepare(`
+        SELECT u.Id, u.Username, u.FullName, u.Role, t.Name AS TeamName
+        FROM Users u
+        LEFT JOIN Teams t ON t.Id = u.TeamId AND t.OrganizationId = u.OrganizationId
+        WHERE u.OrganizationId = ? AND u.IsActive = 1
+          AND (? = '' OR LOWER(u.Username) LIKE ? OR LOWER(u.FullName) LIKE ? OR LOWER(COALESCE(t.Name, '')) LIKE ?)
+        ORDER BY u.FullName ASC
+        LIMIT 12
+      `)
+      .all(orgId, rawQ, safeLike, safeLike, safeLike);
+
+    return sendJson(
+      req,
+      res,
+      200,
+      userRows.map((u) => ({
+        id: u.Id,
+        username: u.Username,
+        fullName: u.FullName,
+        role: u.Role,
+        teamName: u.TeamName || null,
+      }))
+    );
+  }
+
+  if (req.method === 'GET' && pathname === '/api/messages/threads') {
+    const rawFolder = String(searchParams.get('folder') || 'inbox').toLowerCase();
+    const folder = rawFolder === 'cc' ? 'cc' : rawFolder === 'sent' ? 'sent' : 'inbox';
+    const search = String(searchParams.get('search') || '').trim().toLowerCase();
+    const rawPageSize = parseInt(searchParams.get('pageSize') || '50', 10);
+    const pageSize = Number.isInteger(rawPageSize) ? Math.min(Math.max(rawPageSize, 1), 50) : 50;
+
+    let rows = [];
+    if (folder === 'sent') {
+      rows = db
+        .prepare(`
+          SELECT DISTINCT th.*
+          FROM MessageThreads th
+          LEFT JOIN Messages m ON m.ThreadId = th.Id AND m.OrganizationId = th.OrganizationId
+          WHERE th.OrganizationId = ?
+            AND (th.CreatedByUserId = ? OR m.SenderId = ?)
+          ORDER BY th.LastMessageAt DESC, th.Id DESC
+          LIMIT ?
+        `)
+        .all(orgId, currentUser.id, currentUser.id, pageSize);
+    } else {
+      const targetRole = folder === 'cc' ? 'Cc' : 'To';
+      rows = db
+        .prepare(`
+          SELECT th.*, mp.IsRead AS MyIsRead
+          FROM MessageThreads th
+          INNER JOIN MessageParticipants mp
+            ON mp.ThreadId = th.Id AND mp.OrganizationId = th.OrganizationId
+          WHERE th.OrganizationId = ? AND mp.UserId = ? AND mp.Role = ?
+          ORDER BY th.LastMessageAt DESC, th.Id DESC
+          LIMIT ?
+        `)
+        .all(orgId, currentUser.id, targetRole, pageSize);
+    }
+
+    const threadIds = rows.map((r) => r.Id);
+    const participantsByThread = new Map();
+    const lastMessageByThread = new Map();
+    const msgCountByThread = new Map();
+
+    if (threadIds.length > 0) {
+      const ph = threadIds.map(() => '?').join(',');
+      const pRows = db
+        .prepare(`
+          SELECT mp.ThreadId, mp.UserId, mp.Role, mp.IsRead, mp.LastReadAt, u.Username, u.FullName, t.Name AS TeamName
+          FROM MessageParticipants mp
+          INNER JOIN Users u ON u.Id = mp.UserId AND u.OrganizationId = mp.OrganizationId
+          LEFT JOIN Teams t ON t.Id = u.TeamId AND t.OrganizationId = u.OrganizationId
+          WHERE mp.OrganizationId = ? AND mp.ThreadId IN (${ph})
+        `)
+        .all(orgId, ...threadIds);
+      for (const p of pRows) {
+        if (!participantsByThread.has(p.ThreadId)) participantsByThread.set(p.ThreadId, []);
+        participantsByThread.get(p.ThreadId).push(p);
+      }
+
+      const lastRows = db
+        .prepare(`
+          SELECT m.ThreadId, m.SenderId, m.CreatedAt, u.FullName AS SenderName, u.Username AS SenderUsername,
+                 COUNT(*) OVER (PARTITION BY m.ThreadId) AS MessageCount
+          FROM Messages m
+          INNER JOIN Users u ON u.Id = m.SenderId AND u.OrganizationId = m.OrganizationId
+          WHERE m.OrganizationId = ? AND m.ThreadId IN (${ph})
+          ORDER BY m.CreatedAt DESC, m.Id DESC
+        `)
+        .all(orgId, ...threadIds);
+      for (const lm of lastRows) {
+        if (!lastMessageByThread.has(lm.ThreadId)) {
+          lastMessageByThread.set(lm.ThreadId, lm);
+          msgCountByThread.set(lm.ThreadId, Number(lm.MessageCount || 1));
+        }
+      }
+    }
+
+    let items = rows.map((th) => {
+      const subject = safeDecryptThreadSubject(th, orgId, currentUser.id, req);
+      const parts = participantsByThread.get(th.Id) || [];
+      const lm = lastMessageByThread.get(th.Id);
+      const myPart = parts.find((p) => Number(p.UserId) === Number(currentUser.id));
+      const isRead = folder === 'sent' ? (myPart ? Boolean(myPart.IsRead) : true) : Boolean(th.MyIsRead);
+      return {
+        id: th.Id,
+        subject,
+        keyVersion: th.KeyVersion,
+        isEncrypted: true,
+        createdByUserId: th.CreatedByUserId,
+        createdAt: th.CreatedAt,
+        lastMessageAt: th.LastMessageAt,
+        lastSenderName: lm ? lm.SenderName : '',
+        lastSenderUsername: lm ? lm.SenderUsername : '',
+        messageCount: msgCountByThread.get(th.Id) || 0,
+        isRead,
+        participantCount: parts.length,
+        toCount: parts.filter((p) => p.Role === 'To').length,
+        ccCount: parts.filter((p) => p.Role === 'Cc').length,
+      };
+    });
+
+    if (search) {
+      items = items.filter(
+        (it) =>
+          (it.subject || '').toLowerCase().includes(search) ||
+          (it.lastSenderName || '').toLowerCase().includes(search) ||
+          (it.lastSenderUsername || '').toLowerCase().includes(search)
+      );
+    }
+
+    return sendJson(req, res, 200, {
+      folder,
+      items,
+      unreadCount: getUnreadMessageCounts(orgId, currentUser.id),
+    });
+  }
+
+  const msgThreadMatch = pathname.match(/^\/api\/messages\/threads\/(\d+)$/);
+  if (req.method === 'GET' && msgThreadMatch) {
+    const threadId = parseInt(msgThreadMatch[1], 10);
+    const threadRow = db
+      .prepare('SELECT * FROM MessageThreads WHERE Id = ? AND OrganizationId = ?')
+      .get(threadId, orgId);
+    if (!threadRow) {
+      return sendJson(req, res, 404, { message: 'Mesaj konusu bulunamadı.' });
+    }
+    if (!canAccessMessageThread(threadRow, orgId, currentUser.id)) {
+      writeAuditLog({
+        organizationId: orgId,
+        userId: currentUser.id,
+        action: 'MESSAGE_UNAUTHORIZED_ACCESS',
+        targetType: 'MessageThread',
+        targetId: threadId,
+        details: 'Yetkisiz konu görüntüleme denemesi engellendi.',
+        ipAddress: getClientIp(req),
+      });
+      return sendJson(req, res, 403, { message: 'Bu mesaj konusunu görüntüleme yetkiniz bulunmamaktadır.' });
+    }
+
+    const subject = safeDecryptThreadSubject(threadRow, orgId, currentUser.id, req);
+
+    const pRows = db
+      .prepare(`
+        SELECT mp.UserId, mp.Role, mp.IsRead, mp.LastReadAt, u.Username, u.FullName, t.Name AS TeamName
+        FROM MessageParticipants mp
+        INNER JOIN Users u ON u.Id = mp.UserId AND u.OrganizationId = mp.OrganizationId
+        LEFT JOIN Teams t ON t.Id = u.TeamId AND t.OrganizationId = u.OrganizationId
+        WHERE mp.OrganizationId = ? AND mp.ThreadId = ?
+        ORDER BY CASE mp.Role WHEN 'To' THEN 0 ELSE 1 END, u.FullName ASC
+      `)
+      .all(orgId, threadId);
+
+    const mRows = db
+      .prepare(`
+        SELECT m.*, u.FullName AS SenderName, u.Username AS SenderUsername, u.Role AS SenderRole
+        FROM Messages m
+        INNER JOIN Users u ON u.Id = m.SenderId AND u.OrganizationId = m.OrganizationId
+        WHERE m.OrganizationId = ? AND m.ThreadId = ?
+        ORDER BY m.CreatedAt ASC, m.Id ASC
+      `)
+      .all(orgId, threadId);
+
+    const msgIds = mRows.map((m) => m.Id);
+    const mentionsByMsg = new Map();
+    const linkedWorkItemMap = new Map();
+
+    if (msgIds.length > 0) {
+      const ph = msgIds.map(() => '?').join(',');
+      const mentionRows = db
+        .prepare(`
+          SELECT mm.MessageId, mm.MentionedUserId, mm.LinkedWorkItemId,
+                 u.Username AS MentionedUsername, u.FullName AS MentionedFullName,
+                 w.Id AS WiId, w.TeamId AS WiTeamId, w.Type AS WiType, w.SequenceNumber AS WiSeq,
+                 w.Title AS WiTitle, w.Status AS WiStatus, w.Priority AS WiPriority
+          FROM MessageMentions mm
+          LEFT JOIN Users u ON u.Id = mm.MentionedUserId AND u.OrganizationId = mm.OrganizationId
+          LEFT JOIN WorkItems w ON w.Id = mm.LinkedWorkItemId AND w.OrganizationId = mm.OrganizationId
+          WHERE mm.OrganizationId = ? AND mm.MessageId IN (${ph})
+        `)
+        .all(orgId, ...msgIds);
+
+      for (const mr of mentionRows) {
+        if (!mentionsByMsg.has(mr.MessageId)) {
+          mentionsByMsg.set(mr.MessageId, { users: [], workItems: [] });
+        }
+        const bucket = mentionsByMsg.get(mr.MessageId);
+        if (mr.MentionedUserId && mr.MentionedUsername) {
+          bucket.users.push({
+            id: mr.MentionedUserId,
+            username: mr.MentionedUsername,
+            fullName: mr.MentionedFullName || mr.MentionedUsername,
+          });
+        }
+        if (mr.LinkedWorkItemId !== null && mr.LinkedWorkItemId !== undefined) {
+          const isDeleted = !mr.WiId;
+          const wiDto = isDeleted
+            ? {
+                id: mr.LinkedWorkItemId,
+                isDeleted: true,
+                displayCode: 'Silinmiş Öğe',
+                mentionToken: '',
+                title: 'Silinmiş İş Öğesi',
+                status: 'Closed',
+                type: 'Task',
+              }
+            : {
+                id: mr.WiId,
+                teamId: mr.WiTeamId,
+                isDeleted: false,
+                type: mr.WiType,
+                sequenceNumber: mr.WiSeq || mr.WiId,
+                displayCode: formatDisplayCode(mr.WiType, mr.WiSeq || mr.WiId),
+                mentionToken: buildWorkItemMessageTag(mr.WiType, mr.WiSeq || mr.WiId),
+                title: mr.WiTitle,
+                status: mr.WiStatus,
+                priority: mr.WiPriority || 'Medium',
+              };
+          bucket.workItems.push(wiDto);
+          if (!linkedWorkItemMap.has(String(wiDto.id))) {
+            linkedWorkItemMap.set(String(wiDto.id), wiDto);
+          }
+        }
+      }
+    }
+
+    const messages = mRows.map((m) => {
+      const dec = safeDecryptMessageBody(m, orgId, currentUser.id, req);
+      const body = typeof dec === 'string' ? dec : dec.text;
+      const decryptFailed = typeof dec === 'object' && Boolean(dec.decryptFailed);
+      const bucket = mentionsByMsg.get(m.Id) || { users: [], workItems: [] };
+      return {
+        id: m.Id,
+        threadId: m.ThreadId,
+        senderId: m.SenderId,
+        senderName: m.SenderName,
+        senderUsername: m.SenderUsername,
+        senderRole: m.SenderRole,
+        body,
+        keyVersion: m.KeyVersion,
+        isEncrypted: true,
+        decryptFailed,
+        createdAt: m.CreatedAt,
+        mentionedUsers: bucket.users,
+        linkedWorkItems: bucket.workItems,
+      };
+    });
+
+    const creatorRow = db
+      .prepare('SELECT Id, Username, FullName FROM Users WHERE Id = ? AND OrganizationId = ?')
+      .get(threadRow.CreatedByUserId, orgId);
+
+    return sendJson(req, res, 200, {
+      id: threadRow.Id,
+      subject,
+      keyVersion: threadRow.KeyVersion,
+      isEncrypted: true,
+      createdByUserId: threadRow.CreatedByUserId,
+      createdByName: creatorRow ? creatorRow.FullName : '',
+      createdByUsername: creatorRow ? creatorRow.Username : '',
+      createdAt: threadRow.CreatedAt,
+      lastMessageAt: threadRow.LastMessageAt,
+      toParticipants: pRows.filter((p) => p.Role === 'To').map(mapParticipantUserDto),
+      ccParticipants: pRows.filter((p) => p.Role === 'Cc').map(mapParticipantUserDto),
+      linkedWorkItems: Array.from(linkedWorkItemMap.values()),
+      messages,
+      unreadCount: getUnreadMessageCounts(orgId, currentUser.id),
+    });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/messages/threads') {
+    const rate = checkMessageRateLimit(currentUser.id);
+    if (!rate.allowed) {
+      return sendJson(
+        req,
+        res,
+        429,
+        { message: 'Çok sık mesaj gönderiyorsunuz. Lütfen kısa süre sonra tekrar deneyiniz.' },
+        { 'Retry-After': String(rate.retryAfterSeconds) }
+      );
+    }
+
+    const payload = await parseBody(req);
+    const subject = typeof payload.subject === 'string' ? payload.subject.trim() : '';
+    const body = typeof payload.body === 'string' ? payload.body.trim() : '';
+    if (!subject) {
+      return sendJson(req, res, 400, { message: 'Konu başlığı zorunludur.' });
+    }
+    if (subject.length > MESSAGE_SUBJECT_MAX_LEN) {
+      return sendJson(req, res, 400, { message: `Konu başlığı en fazla ${MESSAGE_SUBJECT_MAX_LEN} karakter olabilir.` });
+    }
+    if (!body) {
+      return sendJson(req, res, 400, { message: 'Mesaj içeriği boş olamaz.' });
+    }
+    if (body.length > MESSAGE_BODY_MAX_LEN) {
+      return sendJson(req, res, 400, { message: `Mesaj içeriği en fazla ${MESSAGE_BODY_MAX_LEN} karakter olabilir.` });
+    }
+
+    const rawToIds = Array.isArray(payload.toUserIds) ? payload.toUserIds : [];
+    const rawCcIds = Array.isArray(payload.ccUserIds) ? payload.ccUserIds : [];
+    const rawMentionIds = Array.isArray(payload.mentionedUserIds) ? payload.mentionedUserIds : [];
+    const rawWorkItemIds = Array.isArray(payload.linkedWorkItemIds) ? payload.linkedWorkItemIds : [];
+
+    const toIds = Array.from(new Set(rawToIds.map((v) => parseInt(v, 10)).filter((n) => Number.isInteger(n) && n > 0)));
+    const ccIds = Array.from(
+      new Set(rawCcIds.map((v) => parseInt(v, 10)).filter((n) => Number.isInteger(n) && n > 0 && !toIds.includes(n)))
+    );
+
+    if (toIds.length === 0) {
+      return sendJson(req, res, 400, { message: 'En az bir alıcı (Kime / To) seçmelisiniz.' });
+    }
+
+    const { matchedUserIds, matchedWorkItemIds } = extractMessageReferences(body, orgId);
+    const allMentionIds = Array.from(
+      new Set([
+        ...rawMentionIds.map((v) => parseInt(v, 10)).filter((n) => Number.isInteger(n) && n > 0),
+        ...Array.from(matchedUserIds),
+      ])
+    );
+    const allWorkItemIds = Array.from(
+      new Set([
+        ...rawWorkItemIds.map((v) => parseInt(v, 10)).filter((n) => Number.isInteger(n) && n > 0),
+        ...Array.from(matchedWorkItemIds),
+      ])
+    );
+
+    // Tenant isolation verification for ALL referenced users & work items
+    const checkUserIds = Array.from(new Set([...toIds, ...ccIds, ...allMentionIds]));
+    if (checkUserIds.length > 0) {
+      const ph = checkUserIds.map(() => '?').join(',');
+      const validUsers = db
+        .prepare(`SELECT Id FROM Users WHERE OrganizationId = ? AND IsActive = 1 AND Id IN (${ph})`)
+        .all(orgId, ...checkUserIds);
+      const validUserSet = new Set(validUsers.map((u) => Number(u.Id)));
+      for (const uid of [...toIds, ...ccIds]) {
+        if (!validUserSet.has(uid)) {
+          return sendJson(req, res, 403, { message: 'Seçilen alıcılardan biri bu organizasyonda bulunamadı veya aktif değil.' });
+        }
+      }
+      for (const mid of allMentionIds) {
+        if (!validUserSet.has(mid)) {
+          return sendJson(req, res, 403, { message: 'Etiketlenen kullanıcılardan biri bu organizasyonda bulunamadı.' });
+        }
+      }
+    }
+
+    let validWorkItemSet = new Set();
+    if (allWorkItemIds.length > 0) {
+      const ph = allWorkItemIds.map(() => '?').join(',');
+      const validWis = db
+        .prepare(`SELECT Id FROM WorkItems WHERE OrganizationId = ? AND Id IN (${ph})`)
+        .all(orgId, ...allWorkItemIds);
+      validWorkItemSet = new Set(validWis.map((w) => Number(w.Id)));
+      if (validWorkItemSet.size !== allWorkItemIds.length) {
+        return sendJson(req, res, 403, { message: 'Bağlanan iş öğelerinden biri bu organizasyonda bulunamadı.' });
+      }
+    }
+
+    const encSubject = encryptMessageText(subject, orgId);
+    const encBody = encryptMessageText(body, orgId);
+
+    let createdThreadId = 0;
+    let createdMessageId = 0;
+
+    db.exec('BEGIN IMMEDIATE TRANSACTION;');
+    try {
+      const thRes = db
+        .prepare(`
+          INSERT INTO MessageThreads (OrganizationId, SubjectCiphertext, SubjectNonce, SubjectTag, KeyVersion, CreatedByUserId, CreatedAt, LastMessageAt)
+          VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+        `)
+        .run(orgId, encSubject.ciphertext, encSubject.nonce, encSubject.tag, encSubject.keyVersion, currentUser.id);
+      createdThreadId = Number(thRes.lastInsertRowid);
+
+      const insPart = db.prepare(`
+        INSERT OR IGNORE INTO MessageParticipants (OrganizationId, ThreadId, UserId, Role, IsRead, LastReadAt)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+
+      for (const uid of toIds) {
+        const isSelf = uid === currentUser.id;
+        insPart.run(orgId, createdThreadId, uid, 'To', isSelf ? 1 : 0, isSelf ? new Date().toISOString() : null);
+      }
+
+      const finalCcSet = new Set(ccIds);
+      for (const mid of allMentionIds) {
+        if (!toIds.includes(mid) && mid !== currentUser.id) {
+          finalCcSet.add(mid);
+        }
+      }
+      for (const uid of finalCcSet) {
+        const isSelf = uid === currentUser.id;
+        insPart.run(orgId, createdThreadId, uid, 'Cc', isSelf ? 1 : 0, isSelf ? new Date().toISOString() : null);
+      }
+
+      const msgRes = db
+        .prepare(`
+          INSERT INTO Messages (OrganizationId, ThreadId, SenderId, BodyCiphertext, BodyNonce, BodyTag, KeyVersion, CreatedAt)
+          VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        `)
+        .run(orgId, createdThreadId, currentUser.id, encBody.ciphertext, encBody.nonce, encBody.tag, encBody.keyVersion);
+      createdMessageId = Number(msgRes.lastInsertRowid);
+
+      const insMention = db.prepare(`
+        INSERT INTO MessageMentions (OrganizationId, MessageId, MentionedUserId, LinkedWorkItemId)
+        VALUES (?, ?, ?, ?)
+      `);
+      for (const mid of allMentionIds) {
+        insMention.run(orgId, createdMessageId, mid, null);
+      }
+      for (const wid of validWorkItemSet) {
+        insMention.run(orgId, createdMessageId, null, wid);
+      }
+
+      db.exec('COMMIT;');
+    } catch (txErr) {
+      db.exec('ROLLBACK;');
+      throw txErr;
+    }
+
+    // Mention notifications (NO message body/subject leaked!)
+    const senderLabel = currentUser.fullName || currentUser.username || 'Bir ekip üyesi';
+    for (const mid of allMentionIds) {
+      if (mid !== currentUser.id) {
+        createNotification({
+          organizationId: orgId,
+          userId: mid,
+          type: 'MessageMention',
+          title: 'Bir konuda etiketlendiniz',
+          message: `${senderLabel} sizi bir mesaj konusunda etiketledi.`,
+          windowKey: `msg-mention:${createdMessageId}:${mid}`,
+        });
+      }
+    }
+
+    writeAuditLog({
+      organizationId: orgId,
+      userId: currentUser.id,
+      action: 'MESSAGE_THREAD_CREATED',
+      targetType: 'MessageThread',
+      targetId: createdThreadId,
+      details: `To=${toIds.length}, Cc=${ccIds.length}, Mentions=${allMentionIds.length}, LinkedWorkItems=${validWorkItemSet.size}`,
+      ipAddress: getClientIp(req),
+    });
+
+    return sendJson(req, res, 201, {
+      id: createdThreadId,
+      messageId: createdMessageId,
+      unreadCount: getUnreadMessageCounts(orgId, currentUser.id),
+    });
+  }
+
+  const msgReplyMatch = pathname.match(/^\/api\/messages\/threads\/(\d+)\/reply$/);
+  if (req.method === 'POST' && msgReplyMatch) {
+    const threadId = parseInt(msgReplyMatch[1], 10);
+    const rate = checkMessageRateLimit(currentUser.id);
+    if (!rate.allowed) {
+      return sendJson(
+        req,
+        res,
+        429,
+        { message: 'Çok sık mesaj gönderiyorsunuz. Lütfen kısa süre sonra tekrar deneyiniz.' },
+        { 'Retry-After': String(rate.retryAfterSeconds) }
+      );
+    }
+
+    const threadRow = db
+      .prepare('SELECT * FROM MessageThreads WHERE Id = ? AND OrganizationId = ?')
+      .get(threadId, orgId);
+    if (!threadRow) {
+      return sendJson(req, res, 404, { message: 'Mesaj konusu bulunamadı.' });
+    }
+    if (!canAccessMessageThread(threadRow, orgId, currentUser.id)) {
+      writeAuditLog({
+        organizationId: orgId,
+        userId: currentUser.id,
+        action: 'MESSAGE_UNAUTHORIZED_ACCESS',
+        targetType: 'MessageThread',
+        targetId: threadId,
+        details: 'Yetkisiz yanıtlama denemesi engellendi.',
+        ipAddress: getClientIp(req),
+      });
+      return sendJson(req, res, 403, { message: 'Bu mesaj konusuna yanıt verme yetkiniz bulunmamaktadır.' });
+    }
+
+    const payload = await parseBody(req);
+    const body = typeof payload.body === 'string' ? payload.body.trim() : '';
+    if (!body) {
+      return sendJson(req, res, 400, { message: 'Yanıt içeriği boş olamaz.' });
+    }
+    if (body.length > MESSAGE_BODY_MAX_LEN) {
+      return sendJson(req, res, 400, { message: `Mesaj içeriği en fazla ${MESSAGE_BODY_MAX_LEN} karakter olabilir.` });
+    }
+
+    const rawMentionIds = Array.isArray(payload.mentionedUserIds) ? payload.mentionedUserIds : [];
+    const rawWorkItemIds = Array.isArray(payload.linkedWorkItemIds) ? payload.linkedWorkItemIds : [];
+    const { matchedUserIds, matchedWorkItemIds } = extractMessageReferences(body, orgId);
+
+    const allMentionIds = Array.from(
+      new Set([
+        ...rawMentionIds.map((v) => parseInt(v, 10)).filter((n) => Number.isInteger(n) && n > 0),
+        ...Array.from(matchedUserIds),
+      ])
+    );
+    const allWorkItemIds = Array.from(
+      new Set([
+        ...rawWorkItemIds.map((v) => parseInt(v, 10)).filter((n) => Number.isInteger(n) && n > 0),
+        ...Array.from(matchedWorkItemIds),
+      ])
+    );
+
+    if (allMentionIds.length > 0) {
+      const ph = allMentionIds.map(() => '?').join(',');
+      const validUsers = db
+        .prepare(`SELECT Id FROM Users WHERE OrganizationId = ? AND IsActive = 1 AND Id IN (${ph})`)
+        .all(orgId, ...allMentionIds);
+      if (validUsers.length !== allMentionIds.length) {
+        return sendJson(req, res, 403, { message: 'Etiketlenen kullanıcılardan biri bu organizasyonda bulunamadı.' });
+      }
+    }
+
+    if (allWorkItemIds.length > 0) {
+      const ph = allWorkItemIds.map(() => '?').join(',');
+      const validWis = db
+        .prepare(`SELECT Id FROM WorkItems WHERE OrganizationId = ? AND Id IN (${ph})`)
+        .all(orgId, ...allWorkItemIds);
+      if (validWis.length !== allWorkItemIds.length) {
+        return sendJson(req, res, 403, { message: 'Bağlanan iş öğelerinden biri bu organizasyonda bulunamadı.' });
+      }
+    }
+
+    const encBody = encryptMessageText(body, orgId);
+    let replyMessageId = 0;
+
+    db.exec('BEGIN IMMEDIATE TRANSACTION;');
+    try {
+      const msgRes = db
+        .prepare(`
+          INSERT INTO Messages (OrganizationId, ThreadId, SenderId, BodyCiphertext, BodyNonce, BodyTag, KeyVersion, CreatedAt)
+          VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        `)
+        .run(orgId, threadId, currentUser.id, encBody.ciphertext, encBody.nonce, encBody.tag, encBody.keyVersion);
+      replyMessageId = Number(msgRes.lastInsertRowid);
+
+      db.prepare("UPDATE MessageThreads SET LastMessageAt = datetime('now') WHERE Id = ? AND OrganizationId = ?").run(
+        threadId,
+        orgId
+      );
+
+      // Mark other participants as unread; auto-add newly mentioned users as CC
+      db.prepare('UPDATE MessageParticipants SET IsRead = 0 WHERE OrganizationId = ? AND ThreadId = ? AND UserId != ?').run(
+        orgId,
+        threadId,
+        currentUser.id
+      );
+
+      const insPart = db.prepare(`
+        INSERT OR IGNORE INTO MessageParticipants (OrganizationId, ThreadId, UserId, Role, IsRead, LastReadAt)
+        VALUES (?, ?, ?, 'Cc', 0, NULL)
+      `);
+      for (const mid of allMentionIds) {
+        if (mid !== currentUser.id && mid !== Number(threadRow.CreatedByUserId)) {
+          insPart.run(orgId, threadId, mid);
+        }
+      }
+
+      // Ensure sender is marked read if they are a participant
+      db.prepare("UPDATE MessageParticipants SET IsRead = 1, LastReadAt = datetime('now') WHERE OrganizationId = ? AND ThreadId = ? AND UserId = ?").run(
+        orgId,
+        threadId,
+        currentUser.id
+      );
+
+      const insMention = db.prepare(`
+        INSERT INTO MessageMentions (OrganizationId, MessageId, MentionedUserId, LinkedWorkItemId)
+        VALUES (?, ?, ?, ?)
+      `);
+      for (const mid of allMentionIds) {
+        insMention.run(orgId, replyMessageId, mid, null);
+      }
+      for (const wid of allWorkItemIds) {
+        insMention.run(orgId, replyMessageId, null, wid);
+      }
+
+      db.exec('COMMIT;');
+    } catch (txErr) {
+      db.exec('ROLLBACK;');
+      throw txErr;
+    }
+
+    const senderLabel = currentUser.fullName || currentUser.username || 'Bir ekip üyesi';
+    for (const mid of allMentionIds) {
+      if (mid !== currentUser.id) {
+        createNotification({
+          organizationId: orgId,
+          userId: mid,
+          type: 'MessageMention',
+          title: 'Bir konuda etiketlendiniz',
+          message: `${senderLabel} sizi bir mesaj konusunda etiketledi.`,
+          windowKey: `msg-mention:${replyMessageId}:${mid}`,
+        });
+      }
+    }
+
+    writeAuditLog({
+      organizationId: orgId,
+      userId: currentUser.id,
+      action: 'MESSAGE_REPLY_SENT',
+      targetType: 'MessageThread',
+      targetId: threadId,
+      details: `MessageId=${replyMessageId}, Mentions=${allMentionIds.length}, LinkedWorkItems=${allWorkItemIds.length}`,
+      ipAddress: getClientIp(req),
+    });
+
+    return sendJson(req, res, 201, {
+      id: replyMessageId,
+      threadId,
+      unreadCount: getUnreadMessageCounts(orgId, currentUser.id),
+    });
+  }
+
+  const msgReadMatch = pathname.match(/^\/api\/messages\/threads\/(\d+)\/read$/);
+  if (req.method === 'PATCH' && msgReadMatch) {
+    const threadId = parseInt(msgReadMatch[1], 10);
+    const threadRow = db
+      .prepare('SELECT * FROM MessageThreads WHERE Id = ? AND OrganizationId = ?')
+      .get(threadId, orgId);
+    if (!threadRow) {
+      return sendJson(req, res, 404, { message: 'Mesaj konusu bulunamadı.' });
+    }
+    if (!canAccessMessageThread(threadRow, orgId, currentUser.id)) {
+      writeAuditLog({
+        organizationId: orgId,
+        userId: currentUser.id,
+        action: 'MESSAGE_UNAUTHORIZED_ACCESS',
+        targetType: 'MessageThread',
+        targetId: threadId,
+        details: 'Yetkisiz okundu işaretleme denemesi engellendi.',
+        ipAddress: getClientIp(req),
+      });
+      return sendJson(req, res, 403, { message: 'Bu işlem için yetkiniz bulunmamaktadır.' });
+    }
+
+    db.prepare(`
+      UPDATE MessageParticipants
+      SET IsRead = 1, LastReadAt = datetime('now')
+      WHERE OrganizationId = ? AND ThreadId = ? AND UserId = ?
+    `).run(orgId, threadId, currentUser.id);
+
+    return sendJson(req, res, 200, {
+      ok: true,
+      threadId,
+      unreadCount: getUnreadMessageCounts(orgId, currentUser.id),
+    });
+  }
+
   return sendJson(req, res, 404, { message: 'Endpoint bulunamadı' });
 }
 
 const server = http.createServer(async (req, res) => {
+  const traceId = crypto.randomUUID();
+  req._traceId = traceId;
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = url.pathname;
+
+    if (pathname === '/health/live' && req.method === 'GET') {
+      return sendJson(req, res, 200, { status: 'live', timestamp: new Date().toISOString() });
+    }
+
+    if (pathname === '/health/ready' && req.method === 'GET') {
+      try {
+        db.prepare('SELECT 1 AS ok').get();
+        return sendJson(req, res, 200, {
+          status: 'ready',
+          database: 'connected',
+          encryptionConfigured: !MESSAGE_ENCRYPTION.isEphemeral || !IS_PRODUCTION,
+          timestamp: new Date().toISOString(),
+        });
+      } catch {
+        return sendJson(req, res, 503, {
+          status: 'unready',
+          database: 'disconnected',
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
 
     if (pathname === '/api' || pathname.startsWith('/api/')) {
       await handleApiRequest(req, res, pathname, url.searchParams);
@@ -2908,16 +5008,21 @@ const server = http.createServer(async (req, res) => {
     handleStaticRequest(req, res, pathname);
   } catch (err) {
     const statusCode = err && err.statusCode ? err.statusCode : 500;
-    console.error('[Server Error]:', err);
+    logEvent('error', 'İşlenmeyen sunucu hatası', { traceId, statusCode });
     if (!res.headersSent) {
-      sendJson(req, res, statusCode, {
-        message: statusCode >= 500 ? 'Sunucu hatası oluştu' : err.message,
-      });
+      sendProblem(
+        req,
+        res,
+        statusCode,
+        statusCode >= 500
+          ? 'Sunucu tarafında beklenmeyen bir hata oluştu. Lütfen daha sonra tekrar deneyiniz.'
+          : err.message,
+        { traceId }
+      );
     }
   }
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[ASHURE] Multi-Tenant SaaS Server listening at http://${HOST}:${PORT}`);
-  console.log(`[Database] SQLite connected: ${DB_PATH}`);
+  logEvent('info', 'ASHURE server started', { host: HOST, port: PORT, env: process.env.NODE_ENV || 'development' });
 });

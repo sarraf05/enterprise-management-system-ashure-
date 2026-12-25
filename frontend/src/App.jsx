@@ -1,14 +1,22 @@
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { ToastProvider } from './context/ToastContext';
+import ErrorBoundary from './components/ErrorBoundary';
+import ToastContainer from './components/ToastContainer';
+import { SkeletonPage } from './components/Skeleton';
 import Navbar from './components/Navbar';
 import Dashboard from './pages/Dashboard';
-import TeamDetail from './pages/TeamDetail';
-import UsersManagement from './pages/UsersManagement';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterCompanyPage from './pages/RegisterCompanyPage';
 import ForceChangePasswordModal from './components/ForceChangePasswordModal';
 import './App.css';
+
+// Heavy authenticated workspaces are code-split via React.lazy
+const TeamDetail = lazy(() => import('./pages/TeamDetail'));
+const UsersManagement = lazy(() => import('./pages/UsersManagement'));
+const MessagesView = lazy(() => import('./components/MessagesView'));
 
 function ProtectedApp() {
   const { user, loading, isAuthenticated } = useAuth();
@@ -42,15 +50,19 @@ function ProtectedApp() {
   return (
     <div className="app">
       <Navbar />
+      <ToastContainer />
       <main className="main-content">
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/teams/:id" element={<TeamDetail />} />
-          <Route path="/users" element={<UsersManagement />} />
-          <Route path="/login" element={<Navigate to="/" replace />} />
-          <Route path="/register" element={<Navigate to="/" replace />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        <Suspense fallback={<SkeletonPage label="Çalışma alanı yükleniyor..." />}>
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/teams/:id" element={<TeamDetail />} />
+            <Route path="/messages" element={<MessagesView />} />
+            <Route path="/users" element={<UsersManagement />} />
+            <Route path="/login" element={<Navigate to="/" replace />} />
+            <Route path="/register" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
       </main>
     </div>
   );
@@ -58,11 +70,15 @@ function ProtectedApp() {
 
 function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <ProtectedApp />
-      </BrowserRouter>
-    </AuthProvider>
+    <ErrorBoundary>
+      <ToastProvider>
+        <AuthProvider>
+          <BrowserRouter>
+            <ProtectedApp />
+          </BrowserRouter>
+        </AuthProvider>
+      </ToastProvider>
+    </ErrorBoundary>
   );
 }
 

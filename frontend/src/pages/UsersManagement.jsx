@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { usersApi, teamsApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import WideModal from '../components/WideModal';
 import {
   IconUsers,
   IconShield,
@@ -9,17 +10,52 @@ import {
   IconKey,
   IconCheck,
   IconAlert,
-  IconClose,
   IconHistory,
+  IconEpic,
+  IconFeature,
+  IconUserStory,
+  IconCalendar,
+  IconLink,
+  IconInfo,
 } from '../components/Icons';
 import './UsersManagement.css';
 
 const PERM_FLAGS = [
-  { key: 'canCreateEpic', label: 'Epic Oluşturma' },
-  { key: 'canCreateFeature', label: 'Feature Oluşturma' },
-  { key: 'canCreateUserStory', label: 'User Story Oluşturma' },
-  { key: 'canCreateSprint', label: 'Sprint Yönetimi' },
-  { key: 'canManageDependencies', label: 'Bağımlılık Yönetimi' },
+  {
+    key: 'canCreateEpic',
+    label: 'Epic Oluşturma',
+    shortLabel: 'Epic',
+    description: 'Stratejik üst seviye Epic kayıtları oluşturabilir ve yönetebilir.',
+    Icon: IconEpic,
+  },
+  {
+    key: 'canCreateFeature',
+    label: 'Feature Oluşturma',
+    shortLabel: 'Feature',
+    description: 'Epic altında modül ve özellik (Feature) tanımlayabilir.',
+    Icon: IconFeature,
+  },
+  {
+    key: 'canCreateUserStory',
+    label: 'User Story Oluşturma',
+    shortLabel: 'User Story',
+    description: 'Puanlanabilir kullanıcı hikayeleri oluşturup planlayabilir.',
+    Icon: IconUserStory,
+  },
+  {
+    key: 'canCreateSprint',
+    label: 'Sprint Yönetimi',
+    shortLabel: 'Sprint',
+    description: 'Yeni sprint açabilir, kapatabilir ve arşivden çıkarabilir.',
+    Icon: IconCalendar,
+  },
+  {
+    key: 'canManageDependencies',
+    label: 'Bağımlılık Yönetimi',
+    shortLabel: 'Bağımlılık',
+    description: 'Birimler arası bağımlılık talebi oluşturabilir ve güncelleyebilir.',
+    Icon: IconLink,
+  },
 ];
 
 const EMPTY_PERMS = {
@@ -28,6 +64,14 @@ const EMPTY_PERMS = {
   canCreateUserStory: false,
   canCreateSprint: false,
   canManageDependencies: false,
+};
+
+const ALL_PERMS = {
+  canCreateEpic: true,
+  canCreateFeature: true,
+  canCreateUserStory: true,
+  canCreateSprint: true,
+  canManageDependencies: true,
 };
 
 const ROLE_LABELS = {
@@ -68,6 +112,7 @@ export default function UsersManagement() {
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState('Member');
   const [newTeamId, setNewTeamId] = useState('');
+  const [newDailyLimit, setNewDailyLimit] = useState('5');
   const [newPerms, setNewPerms] = useState({ ...EMPTY_PERMS });
   const [createSubmitting, setCreateSubmitting] = useState(false);
   const [createError, setCreateError] = useState('');
@@ -77,6 +122,11 @@ export default function UsersManagement() {
   const [resetPasswordVal, setResetPasswordVal] = useState('');
   const [resetSubmitting, setResetSubmitting] = useState(false);
   const [resetError, setResetError] = useState('');
+
+  // Daily limit inline edit
+  const [editingLimitUserId, setEditingLimitUserId] = useState(null);
+  const [editingLimitValue, setEditingLimitValue] = useState('5');
+  const [savingLimit, setSavingLimit] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!isAdminOrLeader) return;
@@ -126,6 +176,7 @@ export default function UsersManagement() {
     setNewPassword('');
     setNewRole('Member');
     setNewTeamId(String(currentUser?.teamId || teams[0]?.id || ''));
+    setNewDailyLimit('5');
     setNewPerms({ ...EMPTY_PERMS });
     setCreateError('');
     setIsCreateOpen(true);
@@ -134,16 +185,25 @@ export default function UsersManagement() {
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
     setCreateError('');
+
+    const parsedLimit = Number(newDailyLimit);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
+      setCreateError('Günlük SP limiti 1 ile 100 arasında bir tam sayı olmalıdır.');
+      return;
+    }
+
     setCreateSubmitting(true);
     try {
+      const effectiveRole = isPatron ? newRole : 'Member';
       const payload = {
         fullName: newFullName.trim(),
         username: newUsername.trim().toLowerCase(),
         email: newEmail.trim().toLowerCase(),
         password: newPassword,
-        role: isPatron ? newRole : 'Member',
-        teamId: (isPatron && newRole === 'Patron') ? null : Number(newTeamId || currentUser?.teamId),
-        permissions: newRole === 'Member' ? newPerms : undefined,
+        role: effectiveRole,
+        teamId: effectiveRole === 'Patron' ? null : Number(newTeamId || currentUser?.teamId),
+        dailyLimit: parsedLimit,
+        permissions: effectiveRole === 'Member' ? newPerms : undefined,
       };
       await usersApi.create(payload);
       setIsCreateOpen(false);
@@ -186,6 +246,27 @@ export default function UsersManagement() {
     }
   };
 
+  const handleSaveDailyLimit = async (target) => {
+    const parsed = Number(editingLimitValue);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
+      setError('Günlük SP limiti 1 ile 100 arasında bir tam sayı olmalıdır.');
+      return;
+    }
+    setSavingLimit(true);
+    setError('');
+    setFeedback('');
+    try {
+      const updated = await usersApi.updateDailyLimit(target.id, parsed);
+      setUsers((prev) => prev.map((u) => (u.id === target.id ? { ...u, ...updated, dailyLimit: parsed } : u)));
+      setEditingLimitUserId(null);
+      setFeedback(`${target.fullName} günlük SP limiti ${parsed} olarak güncellendi.`);
+    } catch (err) {
+      setError(err.message || 'Günlük limit güncellenemedi.');
+    } finally {
+      setSavingLimit(false);
+    }
+  };
+
   const handleResetPasswordSubmit = async (e) => {
     e.preventDefault();
     if (!resetTarget) return;
@@ -203,6 +284,8 @@ export default function UsersManagement() {
       setResetSubmitting(false);
     }
   };
+
+  const effectiveCreateRole = isPatron ? newRole : 'Member';
 
   return (
     <div className="um-page">
@@ -276,6 +359,7 @@ export default function UsersManagement() {
                   <th>Kullanıcı</th>
                   <th>Rol</th>
                   <th>Ekip</th>
+                  <th>Günlük Limit</th>
                   <th>Durum</th>
                   <th>Granüler Yetkiler (Member)</th>
                   <th>İşlemler</th>
@@ -286,6 +370,7 @@ export default function UsersManagement() {
                   const isSelf = u.id === currentUser?.id;
                   const canManageTarget =
                     isPatron || (u.role === 'Member' && u.teamId === currentUser?.teamId);
+                  const isEditingLimit = editingLimitUserId === u.id;
                   return (
                     <tr key={u.id}>
                       <td>
@@ -299,6 +384,53 @@ export default function UsersManagement() {
                         </span>
                       </td>
                       <td>{u.teamName || (u.role === 'Patron' ? 'Tüm Şirket' : '-')}</td>
+                      <td>
+                        {isEditingLimit ? (
+                          <div className="um-limit-edit-row">
+                            <input
+                              type="number"
+                              min="1"
+                              max="100"
+                              className="um-limit-input"
+                              value={editingLimitValue}
+                              onChange={(e) => setEditingLimitValue(e.target.value)}
+                              aria-label="Günlük SP limiti"
+                            />
+                            <button
+                              type="button"
+                              className="um-limit-save-btn"
+                              disabled={savingLimit}
+                              onClick={() => handleSaveDailyLimit(u)}
+                            >
+                              Kaydet
+                            </button>
+                            <button
+                              type="button"
+                              className="um-limit-cancel-btn"
+                              disabled={savingLimit}
+                              onClick={() => setEditingLimitUserId(null)}
+                            >
+                              İptal
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="um-limit-cell">
+                            <span>{Number(u.dailyLimit ?? 5)} SP</span>
+                            {canManageTarget && (
+                              <button
+                                type="button"
+                                className="um-limit-edit-link"
+                                onClick={() => {
+                                  setEditingLimitUserId(u.id);
+                                  setEditingLimitValue(String(u.dailyLimit ?? 5));
+                                }}
+                              >
+                                Düzenle
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
                       <td>
                         <div>
                           <span className={`um-status-pill ${u.isActive ? 'um-status-pill--active' : 'um-status-pill--inactive'}`}>
@@ -324,7 +456,7 @@ export default function UsersManagement() {
                                   title={`${flag.label} iznini ${enabled ? 'kaldır' : 'ver'}`}
                                 >
                                   {enabled && <IconCheck width={11} height={11} strokeWidth={3} />}
-                                  <span>{flag.label}</span>
+                                  <span>{flag.shortLabel}</span>
                                 </button>
                               );
                             })}
@@ -366,7 +498,7 @@ export default function UsersManagement() {
                 })}
                 {users.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="um-empty">Kayıtlı kullanıcı bulunamadı.</td>
+                    <td colSpan={7} className="um-empty">Kayıtlı kullanıcı bulunamadı.</td>
                   </tr>
                 )}
               </tbody>
@@ -418,185 +550,270 @@ export default function UsersManagement() {
         </div>
       )}
 
-      {/* Yeni Kullanıcı Oluşturma Modalı */}
-      {isCreateOpen && (
-        <div className="modal-backdrop" onClick={() => setIsCreateOpen(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540 }}>
-            <div className="modal-header">
-              <div className="modal-title-wrap">
-                <h2 className="modal-title">Yeni Kullanıcı Oluştur</h2>
-              </div>
-              <button type="button" className="modal-close-btn" onClick={() => setIsCreateOpen(false)}>
-                <IconClose width={18} height={18} />
-              </button>
-            </div>
-
-            {createError && <div className="modal-error">{createError}</div>}
-
-            <form className="modal-form" onSubmit={handleCreateSubmit}>
-              <div className="form-row-two">
-                <div className="form-group">
-                  <label htmlFor="u-fullname">Ad Soyad *</label>
-                  <input
-                    id="u-fullname"
-                    type="text"
-                    value={newFullName}
-                    onChange={(e) => setNewFullName(e.target.value)}
-                    placeholder="Örn: Ayşe Demir"
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label htmlFor="u-username">Kullanıcı Adı *</label>
-                  <input
-                    id="u-username"
-                    type="text"
-                    value={newUsername}
-                    onChange={(e) => setNewUsername(e.target.value)}
-                    placeholder="ayse.demir"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="form-row-two">
-                <div className="form-group">
-                  <label htmlFor="u-email">E-Posta *</label>
-                  <input
-                    id="u-email"
-                    type="email"
-                    value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                    placeholder="ayse@sirket.com"
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label htmlFor="u-password">İlk Geçici Şifre *</label>
-                  <input
-                    id="u-password"
-                    type="password"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="En az 8 karakter, harf+rakam"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="form-row-two">
-                <div className="form-group">
-                  <label htmlFor="u-role">Rol</label>
-                  <select
-                    id="u-role"
-                    value={isPatron ? newRole : 'Member'}
-                    disabled={!isPatron}
-                    onChange={(e) => setNewRole(e.target.value)}
-                  >
-                    <option value="Member">Member (Ekip Üyesi)</option>
-                    {isPatron && <option value="Leader">Leader (Takım Lideri)</option>}
-                    {isPatron && <option value="Patron">Patron (Admin)</option>}
-                  </select>
-                </div>
-
-                {(!isPatron || newRole !== 'Patron') && (
-                  <div className="form-group">
-                    <label htmlFor="u-team">Ekip</label>
-                    <select
-                      id="u-team"
-                      value={isPatron ? newTeamId : String(currentUser?.teamId || '')}
-                      disabled={!isPatron}
-                      onChange={(e) => setNewTeamId(e.target.value)}
-                      required
-                    >
-                      {teams.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
-
-              {newRole === 'Member' && (
-                <div className="form-group">
-                  <label>Başlangıç Granüler Yetkileri</label>
-                  <div className="um-modal-perms">
-                    {PERM_FLAGS.map((flag) => (
-                      <label key={flag.key} className="um-checkbox-label">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(newPerms[flag.key])}
-                          onChange={(e) =>
-                            setNewPerms((prev) => ({ ...prev, [flag.key]: e.target.checked }))
-                          }
-                        />
-                        <span>{flag.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="modal-footer">
-                <button type="button" className="btn-cancel" onClick={() => setIsCreateOpen(false)}>
-                  Vazgeç
-                </button>
-                <button type="submit" className="btn-primary" disabled={createSubmitting}>
-                  {createSubmitting ? 'Oluşturuluyor...' : 'Kullanıcıyı Oluştur'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Geçici Şifre Sıfırlama Modalı */}
-      {resetTarget && (
-        <div className="modal-backdrop" onClick={() => setResetTarget(null)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-            <div className="modal-header">
-              <div className="modal-title-wrap">
-                <h2 className="modal-title">Geçici Şifre Ata</h2>
-              </div>
-              <button type="button" className="modal-close-btn" onClick={() => setResetTarget(null)}>
-                <IconClose width={18} height={18} />
-              </button>
-            </div>
-
-            {resetError && <div className="modal-error">{resetError}</div>}
-
-            <form className="modal-form" onSubmit={handleResetPasswordSubmit}>
-              <p style={{ fontSize: '0.86rem', color: '#475569', margin: 0 }}>
-                <strong>{resetTarget.fullName}</strong> (@{resetTarget.username}) için yeni geçici şifre belirleyin. Mevcut tüm oturumlar kapatılır ve ilk girişte şifre değişimi zorunlu tutulur.
-              </p>
-
+      {/* Yeni Kullanıcı Oluşturma Modalı (WideModal) */}
+      <WideModal
+        isOpen={isCreateOpen}
+        title="Yeni Kullanıcı Oluştur"
+        subtitle="Kullanıcı bilgilerini tanımlayın, rol ve ekip atamasını belirleyip granüler yetkileri yapılandırın."
+        icon={
+          <span className="um-modal-icon">
+            <IconUsers width={17} height={17} />
+          </span>
+        }
+        error={createError}
+        onClose={() => setIsCreateOpen(false)}
+        onSubmit={handleCreateSubmit}
+        footer={
+          <>
+            <button type="button" className="btn-cancel" onClick={() => setIsCreateOpen(false)}>
+              Vazgeç
+            </button>
+            <button type="submit" className="btn-primary" disabled={createSubmitting}>
+              {createSubmitting ? 'Oluşturuluyor...' : 'Kullanıcıyı Oluştur'}
+            </button>
+          </>
+        }
+      >
+        <div className="wide-modal-grid">
+          {/* Sol Sütun: Kimlik ve Rol */}
+          <div className="wide-modal-col">
+            <div className="form-row-two">
               <div className="form-group">
-                <label htmlFor="reset-pw">Yeni Geçici Şifre *</label>
+                <label htmlFor="u-fullname">Ad Soyad *</label>
                 <input
-                  id="reset-pw"
-                  type="password"
-                  value={resetPasswordVal}
-                  onChange={(e) => setResetPasswordVal(e.target.value)}
-                  placeholder="En az 8 karakter, harf ve rakam"
+                  id="u-fullname"
+                  type="text"
+                  value={newFullName}
+                  onChange={(e) => setNewFullName(e.target.value)}
+                  placeholder="Örn: Ayşe Demir"
                   required
                   autoFocus
                 />
               </div>
-
-              <div className="modal-footer">
-                <button type="button" className="btn-cancel" onClick={() => setResetTarget(null)}>
-                  Vazgeç
-                </button>
-                <button type="submit" className="btn-primary" disabled={resetSubmitting}>
-                  {resetSubmitting ? 'Kaydediliyor...' : 'Şifreyi Sıfırla'}
-                </button>
+              <div className="form-group">
+                <label htmlFor="u-username">Kullanıcı Adı *</label>
+                <input
+                  id="u-username"
+                  type="text"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  placeholder="ayse.demir"
+                  required
+                />
               </div>
-            </form>
+            </div>
+
+            <div className="form-row-two">
+              <div className="form-group">
+                <label htmlFor="u-email">E-Posta *</label>
+                <input
+                  id="u-email"
+                  type="email"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="ayse@sirket.com"
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="u-password">İlk Geçici Şifre *</label>
+                <input
+                  id="u-password"
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="En az 8 karakter, harf+rakam"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="form-row-two">
+              <div className="form-group">
+                <label htmlFor="u-role">Rol</label>
+                <select
+                  id="u-role"
+                  value={effectiveCreateRole}
+                  disabled={!isPatron}
+                  onChange={(e) => setNewRole(e.target.value)}
+                >
+                  <option value="Member">Member (Ekip Üyesi)</option>
+                  {isPatron && <option value="Leader">Leader (Takım Lideri)</option>}
+                  {isPatron && <option value="Patron">Patron (Admin)</option>}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="u-daily-limit">Günlük SP Limiti</label>
+                <input
+                  id="u-daily-limit"
+                  type="number"
+                  min="1"
+                  max="100"
+                  step="1"
+                  value={newDailyLimit}
+                  onChange={(e) => setNewDailyLimit(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {effectiveCreateRole !== 'Patron' && (
+              <div className="form-group">
+                <label htmlFor="u-team">Ekip</label>
+                <select
+                  id="u-team"
+                  value={isPatron ? newTeamId : String(currentUser?.teamId || '')}
+                  disabled={!isPatron}
+                  onChange={(e) => setNewTeamId(e.target.value)}
+                  required
+                >
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {/* Sağ Sütun: Granüler Yetki Toggle Kartları */}
+          <div className="wide-modal-col">
+            {effectiveCreateRole === 'Member' ? (
+              <div className="um-perm-panel">
+                <div className="um-perm-panel-header">
+                  <div>
+                    <h3 className="um-perm-panel-title">Başlangıç Granüler Yetkileri</h3>
+                    <p className="um-perm-panel-sub">Ekip üyesi için izin verilecek aksiyonları seçiniz.</p>
+                  </div>
+                  <div className="um-perm-quick-actions">
+                    <button
+                      type="button"
+                      className="um-quick-btn"
+                      onClick={() => setNewPerms({ ...EMPTY_PERMS })}
+                    >
+                      Varsayılan
+                    </button>
+                    <button
+                      type="button"
+                      className="um-quick-btn"
+                      onClick={() => setNewPerms({ ...ALL_PERMS })}
+                    >
+                      Tümünü Seç
+                    </button>
+                    <button
+                      type="button"
+                      className="um-quick-btn"
+                      onClick={() => setNewPerms({ ...EMPTY_PERMS })}
+                    >
+                      Tümünü Temizle
+                    </button>
+                  </div>
+                </div>
+
+                <div className="um-toggle-cards-grid">
+                  {PERM_FLAGS.map((flag) => {
+                    const checked = Boolean(newPerms[flag.key]);
+                    const FlagIcon = flag.Icon;
+                    return (
+                      <button
+                        key={flag.key}
+                        type="button"
+                        role="switch"
+                        aria-checked={checked}
+                        className={`um-toggle-card ${checked ? 'is-on' : ''}`}
+                        onClick={() =>
+                          setNewPerms((prev) => ({ ...prev, [flag.key]: !prev[flag.key] }))
+                        }
+                      >
+                        <div className="um-toggle-card-icon">
+                          <FlagIcon width={16} height={16} />
+                        </div>
+                        <div className="um-toggle-card-text">
+                          <strong>{flag.label}</strong>
+                          <span>{flag.description}</span>
+                        </div>
+                        <span className={`um-switch-track ${checked ? 'is-on' : ''}`} aria-hidden="true">
+                          <span className="um-switch-thumb" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="um-role-info-card">
+                <div className="um-role-info-icon">
+                  <IconInfo width={18} height={18} />
+                </div>
+                <div>
+                  <strong>{ROLE_LABELS[effectiveCreateRole] || effectiveCreateRole} Yetki Kapsamı</strong>
+                  <p>
+                    Seçilen rol, kapsamı dahilindeki tüm oluşturma ve yönetim yetkilerini varsayılan olarak içerir.
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         </div>
-      )}
+      </WideModal>
+
+      {/* Geçici Şifre Sıfırlama Modalı (WideModal) */}
+      <WideModal
+        isOpen={Boolean(resetTarget)}
+        size="compact"
+        title="Geçici Şifre Ata"
+        subtitle={
+          resetTarget
+            ? `${resetTarget.fullName} (@${resetTarget.username}) için yeni geçici şifre belirleyin.`
+            : ''
+        }
+        icon={
+          <span className="um-modal-icon">
+            <IconKey width={17} height={17} />
+          </span>
+        }
+        error={resetError}
+        onClose={() => setResetTarget(null)}
+        onSubmit={handleResetPasswordSubmit}
+        footer={
+          <>
+            <button type="button" className="btn-cancel" onClick={() => setResetTarget(null)}>
+              Vazgeç
+            </button>
+            <button type="submit" className="btn-primary" disabled={resetSubmitting}>
+              {resetSubmitting ? 'Kaydediliyor...' : 'Şifreyi Sıfırla'}
+            </button>
+          </>
+        }
+      >
+        <div className="wide-modal-col">
+          <div className="um-role-info-card">
+            <div className="um-role-info-icon">
+              <IconShield width={18} height={18} />
+            </div>
+            <div>
+              <strong>Oturum Güvenliği</strong>
+              <p>
+                Şifre sıfırlandığında kullanıcının mevcut tüm oturumları kapatılır ve ilk girişte şifre değişimi zorunlu tutulur.
+              </p>
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="reset-pw">Yeni Geçici Şifre *</label>
+            <input
+              id="reset-pw"
+              type="password"
+              value={resetPasswordVal}
+              onChange={(e) => setResetPasswordVal(e.target.value)}
+              placeholder="En az 8 karakter, harf ve rakam"
+              required
+              autoFocus
+            />
+          </div>
+        </div>
+      </WideModal>
     </div>
   );
 }

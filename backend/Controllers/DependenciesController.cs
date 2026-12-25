@@ -83,16 +83,22 @@ public class DependenciesController : ControllerBase
                 workItem.Id);
         }
 
-        var unresolvedCount = await _context.WorkItemDependencies.CountAsync(d =>
+        var sourceWorkItemUnresolvedCount = await _context.WorkItemDependencies.CountAsync(d =>
             d.OrganizationId == user.OrganizationId && d.SourceWorkItemId == workItem.Id && d.Status != "Resolved");
+
+        var displayPrefix = workItem.Type == "UserStory" ? "Story" : workItem.Type;
+        var seqNum = workItem.SequenceNumber > 0 ? workItem.SequenceNumber : workItem.Id;
 
         return StatusCode(201, new
         {
             id = dep.Id,
             sourceWorkItemId = dep.SourceWorkItemId,
+            sourceWorkItemSequenceNumber = seqNum,
+            sourceWorkItemDisplayCode = $"{displayPrefix} #{seqNum}",
             sourceWorkItemTitle = workItem.Title,
             sourceWorkItemType = workItem.Type,
             sourceWorkItemStatus = workItem.Status,
+            sourceSprintId = dep.SourceSprintId,
             sourceTeamId = dep.SourceTeamId,
             sourceTeamName = sourceTeam.Name,
             sourceTeamColor = sourceTeam.IconColor,
@@ -105,7 +111,7 @@ public class DependenciesController : ControllerBase
             resolvedByName = (string?)null,
             resolvedAt = dep.ResolvedAt,
             createdAt = dep.CreatedAt,
-            sourceWorkItemUnresolvedCount = unresolvedCount
+            sourceWorkItemUnresolvedCount
         });
     }
 
@@ -131,7 +137,7 @@ public class DependenciesController : ControllerBase
 
         if (!isPatron && !isTargetTeamAuthorized)
         {
-            return StatusCode(403, new { message = "Bu bağımlılığın durumunu yalnızca hedef ekibin yetkilisi veya Patron güncelleyebilir." });
+            return StatusCode(403, new { message = "Bu bağımlılığı güncelleme yetkiniz bulunmamaktadır. İşlem yalnızca hedef birim yetkilisi veya organizasyon yöneticisi tarafından gerçekleştirilebilir." });
         }
 
         dep.Status = dto.Status;
@@ -148,8 +154,10 @@ public class DependenciesController : ControllerBase
 
         await _context.SaveChangesAsync();
 
-        var sourceWorkItemUnresolvedCount = await _context.WorkItemDependencies.CountAsync(d =>
-            d.OrganizationId == user.OrganizationId && d.SourceWorkItemId == dep.SourceWorkItemId && d.Status != "Resolved");
+        var sourceWorkItemUnresolvedCount = dep.SourceWorkItemId.HasValue
+            ? await _context.WorkItemDependencies.CountAsync(d =>
+                d.OrganizationId == user.OrganizationId && d.SourceWorkItemId == dep.SourceWorkItemId.Value && d.Status != "Resolved")
+            : 0;
 
         if (dto.Status == "Resolved" && dep.SourceWorkItem != null)
         {
@@ -161,6 +169,9 @@ public class DependenciesController : ControllerBase
                 .Distinct()
                 .ToListAsync();
 
+            var srcPrefix = dep.SourceWorkItem.Type == "UserStory" ? "Story" : dep.SourceWorkItem.Type;
+            var srcSeq = dep.SourceWorkItem.SequenceNumber > 0 ? dep.SourceWorkItem.SequenceNumber : dep.SourceWorkItem.Id;
+
             foreach (var targetUserId in notifyUsers)
             {
                 await ProgressTrackingService.CreateNotificationAsync(
@@ -168,19 +179,29 @@ public class DependenciesController : ControllerBase
                     user.OrganizationId,
                     targetUserId,
                     "DependencyResolved",
-                    "Dış Bağımlılık Çözüldü",
-                    $"{dep.TargetTeam?.Name}, '#{dep.SourceWorkItem.Id} {dep.SourceWorkItem.Title}' için bağımlılığı çözdü.",
+                    "Dış Bağımlılık Tamamlandı",
+                    $"{dep.TargetTeam?.Name}, '{srcPrefix} #{srcSeq} ({dep.SourceWorkItem.Title})' için bağımlılığı tamamladı.",
                     dep.SourceWorkItem.Id);
             }
         }
+
+        var updatedSrcSeq = dep.SourceWorkItem != null
+            ? (int?)(dep.SourceWorkItem.SequenceNumber > 0 ? dep.SourceWorkItem.SequenceNumber : dep.SourceWorkItem.Id)
+            : null;
+        var updatedSrcPrefix = dep.SourceWorkItem != null
+            ? (dep.SourceWorkItem.Type == "UserStory" ? "Story" : dep.SourceWorkItem.Type)
+            : null;
 
         return Ok(new
         {
             id = dep.Id,
             sourceWorkItemId = dep.SourceWorkItemId,
+            sourceWorkItemSequenceNumber = updatedSrcSeq,
+            sourceWorkItemDisplayCode = updatedSrcSeq.HasValue ? $"{updatedSrcPrefix} #{updatedSrcSeq.Value}" : null,
             sourceWorkItemTitle = dep.SourceWorkItem?.Title ?? string.Empty,
-            sourceWorkItemType = dep.SourceWorkItem?.Type ?? "UserStory",
-            sourceWorkItemStatus = dep.SourceWorkItem?.Status ?? "New",
+            sourceWorkItemType = dep.SourceWorkItem?.Type,
+            sourceWorkItemStatus = dep.SourceWorkItem?.Status,
+            sourceSprintId = dep.SourceSprintId,
             sourceTeamId = dep.SourceTeamId,
             sourceTeamName = dep.SourceTeam?.Name ?? string.Empty,
             sourceTeamColor = dep.SourceTeam?.IconColor ?? "#0078D4",

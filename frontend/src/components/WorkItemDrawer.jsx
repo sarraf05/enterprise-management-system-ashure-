@@ -15,11 +15,14 @@ import {
 import {
   getAncestorChain,
   formatTypeShort,
+  getDisplayNumber,
+  getDisplayCode,
   getSprintPhase,
   PRIORITY_OPTIONS,
   getPriorityLabel,
   getActivityFieldLabel,
 } from '../utils/hierarchy';
+import { MAX_DEPENDENCY_DESC_LENGTH, getCharCounterClass } from './DependencyLinesEditor';
 import { useAuth } from '../context/AuthContext';
 import './WorkItemDrawer.css';
 
@@ -33,7 +36,9 @@ export default function WorkItemDrawer({
   teamMembers = [],
   teamsDirectory = [],
   isReadOnly = false,
+  readOnly = false,
   previewMode = false,
+  hideFeed = false,
   onClose,
   onSave,
   onSelectItem,
@@ -123,9 +128,16 @@ export default function WorkItemDrawer({
       setError('');
       setFeedError('');
       setActiveDrawerTab('comments');
-      loadItemFeed(item.id);
+      if (!hideFeed) {
+        loadItemFeed(item.id);
+      } else {
+        setComments([]);
+        setActivities([]);
+        setLoadingFeed(false);
+        setFeedError('');
+      }
     }
-  }, [item?.id, isOpen, loadItemFeed]);
+  }, [item?.id, isOpen, hideFeed, loadItemFeed]);
 
   // Optimistic durum/öncelik değişimleri drawer içinde anlık yansısın
   useEffect(() => {
@@ -169,9 +181,10 @@ export default function WorkItemDrawer({
   const completedTasksCount = childTasks.filter((t) => t.status === 'Closed').length;
   const allTasksCompleted = childTasks.length > 0 && completedTasksCount === childTasks.length;
 
-  const effectiveReadOnly = previewMode || isReadOnly;
+  const lockedReadOnly = Boolean(isReadOnly || readOnly);
+  const effectiveReadOnly = previewMode || lockedReadOnly;
   const isMovingOutOfClosed =
-    !previewMode && isReadOnly && Number(sprintId || 0) !== Number(liveItem.sprintId || 0);
+    !previewMode && lockedReadOnly && !readOnly && Number(sprintId || 0) !== Number(liveItem.sprintId || 0);
 
   const handleAncestorClick = (anc) => {
     if (onPreviewItem) {
@@ -183,7 +196,7 @@ export default function WorkItemDrawer({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (previewMode || (isReadOnly && !isMovingOutOfClosed)) return;
+    if (previewMode || (lockedReadOnly && !isMovingOutOfClosed)) return;
 
     if (!title.trim()) {
       setError('İş öğesi başlığı boş olamaz.');
@@ -266,8 +279,16 @@ export default function WorkItemDrawer({
   const handleQuickCreateDependency = async () => {
     const parsedTeamId = parseInt(depTargetTeamId, 10);
     const trimmed = depDescription.trim();
-    if (!parsedTeamId || trimmed.length < 2) {
-      setError('Bağımlılık için hedef ekip ve en az 2 karakter açıklama gerekli.');
+    if (!parsedTeamId) {
+      setError('Lütfen hedef birimi seçiniz.');
+      return;
+    }
+    if (!trimmed) {
+      setError('Lütfen ihtiyaç açıklamasını giriniz.');
+      return;
+    }
+    if (trimmed.length > MAX_DEPENDENCY_DESC_LENGTH) {
+      setError(`İhtiyaç açıklaması en fazla ${MAX_DEPENDENCY_DESC_LENGTH} karakter olabilir.`);
       return;
     }
     setDepSubmitting(true);
@@ -280,12 +301,12 @@ export default function WorkItemDrawer({
       });
       setDepTargetTeamId('');
       setDepDescription('');
-      setDepFeedback('Ekip bağımlılığı oluşturuldu ve hedef ekibe bildirim gönderildi.');
+      setDepFeedback('Birimler arası bağımlılık talebi oluşturuldu ve hedef birime bildirildi.');
       if (onDependencyCreated) {
         onDependencyCreated(liveItem.id, Number(created?.sourceWorkItemUnresolvedCount ?? 1));
       }
     } catch (err) {
-      setError(err?.message || 'Bağımlılık oluşturulamadı.');
+      setError(err?.message || 'Bağımlılık kaydı oluşturulamadı.');
     } finally {
       setDepSubmitting(false);
     }
@@ -341,7 +362,7 @@ export default function WorkItemDrawer({
               {liveItem.type === 'Bug' && <IconBug width={12} height={12} />}
               <span>{formatTypeShort(liveItem.type)}</span>
             </span>
-            <span className="drawer-item-id">#{liveItem.id}</span>
+            <span className="drawer-item-id">#{getDisplayNumber(liveItem)}</span>
             <span className={`priority-pill priority-pill--${priority.toLowerCase()}`}>
               {priority}
             </span>
@@ -368,9 +389,9 @@ export default function WorkItemDrawer({
                     type="button"
                     className="drawer-bc-link"
                     onClick={() => handleAncestorClick(anc)}
-                    title={`${formatTypeShort(anc.type)} #${anc.id}: ${anc.title}`}
+                    title={`${getDisplayCode(anc)}: ${anc.title}`}
                   >
-                    {formatTypeShort(anc.type)} #{anc.id}
+                    {getDisplayCode(anc)}
                   </button>
                 </React.Fragment>
               ))
@@ -407,10 +428,10 @@ export default function WorkItemDrawer({
                     type="button"
                     className="drawer-hierarchy-node"
                     onClick={() => handleAncestorClick(anc)}
-                    title={`${formatTypeShort(anc.type)} #${anc.id}: ${anc.title}`}
+                    title={`${getDisplayCode(anc)}: ${anc.title}`}
                   >
                     <span className="drawer-hierarchy-type">
-                      {formatTypeShort(anc.type)}: #{anc.id}
+                      {formatTypeShort(anc.type)}: #{getDisplayNumber(anc)}
                     </span>
                     <span className="drawer-hierarchy-title">{anc.title}</span>
                   </button>
@@ -420,7 +441,7 @@ export default function WorkItemDrawer({
           </div>
         )}
 
-        {!previewMode && isReadOnly && (
+        {!previewMode && lockedReadOnly && (
           <div className="drawer-readonly-banner">
             <IconLock width={15} height={15} />
             <span>
@@ -433,7 +454,8 @@ export default function WorkItemDrawer({
           <div className="drawer-dep-lock-banner" role="alert">
             <IconLock width={15} height={15} />
             <span>
-              Dış Bağımlılık Bekliyor ({liveItem.unresolvedDependencyCount}): Hedef ekip bağımlılığı çözene kadar bu User Story kapatılamaz.
+              <strong>Dış Bağımlılık Bekleniyor ({liveItem.unresolvedDependencyCount}):</strong>{' '}
+              Bu kullanıcı hikayesi, ilişkili dış birim bağımlılıkları onaylanıp tamamlanmadığı sürece kapatılamaz.
             </span>
           </div>
         )}
@@ -619,24 +641,28 @@ export default function WorkItemDrawer({
                         ))}
                     </select>
                   </div>
-                  <input
-                    type="text"
-                    maxLength={1000}
+                  <textarea
+                    rows={3}
+                    maxLength={MAX_DEPENDENCY_DESC_LENGTH}
                     placeholder="Beklenen teslimat veya onay açıklaması..."
                     value={depDescription}
                     disabled={depSubmitting}
                     onChange={(e) => setDepDescription(e.target.value)}
+                    style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical' }}
                   />
-                  <div className="drawer-dep-create-actions">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
                     <button
                       type="button"
                       className="btn-todo-add"
-                      disabled={depSubmitting || !depTargetTeamId || depDescription.trim().length < 2}
+                      disabled={depSubmitting}
                       onClick={handleQuickCreateDependency}
                     >
                       <IconPlus width={13} height={13} />
                       <span>{depSubmitting ? 'Ekleniyor...' : 'Bağımlılık Ekle'}</span>
                     </button>
+                    <span className={getCharCounterClass(depDescription.length)}>
+                      {depDescription.length} / {MAX_DEPENDENCY_DESC_LENGTH}
+                    </span>
                   </div>
                   {depFeedback && <span className="drawer-dep-feedback">{depFeedback}</span>}
                 </div>
@@ -682,15 +708,15 @@ export default function WorkItemDrawer({
                           checked={isDone}
                           disabled={effectiveReadOnly}
                           onChange={() => handleToggleTask(task)}
-                          aria-label={`#${task.id} tamamlandı olarak işaretle`}
+                          aria-label={`${getDisplayCode(task)} tamamlandı olarak işaretle`}
                         />
                         <button
                           type="button"
                           className="drawer-todo-title-btn"
                           onClick={() => (previewMode && onPreviewItem ? onPreviewItem(task) : onSelectItem && onSelectItem(task))}
-                          title={previewMode ? `Task #${task.id}: ${task.title}` : 'Görev detayını aç'}
+                          title={previewMode ? `${getDisplayCode(task)}: ${task.title}` : 'Görev detayını aç'}
                         >
-                          <span className="todo-task-id">#{task.id}</span>
+                          <span className="todo-task-id">#{getDisplayNumber(task)}</span>
                           <span className="todo-task-title">{task.title}</span>
                         </button>
                         <span className={`status-badge status-badge--${task.status.toLowerCase()} todo-status-mini`}>
@@ -774,9 +800,9 @@ export default function WorkItemDrawer({
               onClick={onClose}
               disabled={isSaving}
             >
-              {previewMode || (isReadOnly && !isMovingOutOfClosed) ? 'Kapat' : 'Vazgeç'}
+              {previewMode || (lockedReadOnly && !isMovingOutOfClosed) ? 'Kapat' : 'Vazgeç'}
             </button>
-            {!previewMode && (!isReadOnly || isMovingOutOfClosed) && (
+            {!previewMode && (!lockedReadOnly || isMovingOutOfClosed) && (
               <button
                 type="submit"
                 className="btn-primary"
@@ -793,6 +819,7 @@ export default function WorkItemDrawer({
         </form>
 
         {/* Yorumlar | Otomatik Aktivite Geçmişi Sekmeli Alanı */}
+        {!hideFeed && (
         <div className="drawer-feed-section">
           <div className="drawer-feed-tabs" role="tablist">
             <button
@@ -901,6 +928,7 @@ export default function WorkItemDrawer({
             </div>
           )}
         </div>
+        )}
       </div>
     </div>
   );

@@ -13,6 +13,11 @@ public class WorkItem
     public int TeamId { get; set; }
 
     /// <summary>
+    /// Tür bazlı sıralı numara (OrganizationId + TeamId + Type kapsamında 1'den başlar).
+    /// </summary>
+    public int SequenceNumber { get; set; }
+
+    /// <summary>
     /// Null ise Backlog'da kalır; dolu ise ilgili Sprint'e atanmıştır.
     /// </summary>
     public int? SprintId { get; set; }

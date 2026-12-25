@@ -130,6 +130,7 @@ public static class DbInitializer
             EnsureColumn(connection, "Teams", "OrganizationId", "INTEGER NOT NULL DEFAULT 1");
             EnsureColumn(connection, "Sprints", "OrganizationId", "INTEGER NOT NULL DEFAULT 1");
             EnsureColumn(connection, "WorkItems", "OrganizationId", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumn(connection, "WorkItems", "SequenceNumber", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(connection, "WorkItems", "AssigneeUserId", "INTEGER NULL");
             EnsureColumn(connection, "Users", "OrganizationId", "INTEGER NOT NULL DEFAULT 1");
             EnsureColumn(connection, "Users", "DailyLimit", "INTEGER NOT NULL DEFAULT 5");
@@ -167,7 +168,8 @@ public static class DbInitializer
                     CREATE TABLE IF NOT EXISTS ""WorkItemDependencies"" (
                         ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_WorkItemDependencies"" PRIMARY KEY AUTOINCREMENT,
                         ""OrganizationId"" INTEGER NOT NULL DEFAULT 1,
-                        ""SourceWorkItemId"" INTEGER NOT NULL,
+                        ""SourceWorkItemId"" INTEGER NULL,
+                        ""SourceSprintId"" INTEGER NULL,
                         ""SourceTeamId"" INTEGER NOT NULL,
                         ""TargetTeamId"" INTEGER NOT NULL,
                         ""Description"" TEXT NOT NULL,
@@ -177,6 +179,7 @@ public static class DbInitializer
                         ""CreatedAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
                         CONSTRAINT ""FK_WorkItemDependencies_Organizations_OrganizationId"" FOREIGN KEY (""OrganizationId"") REFERENCES ""Organizations"" (""Id"") ON DELETE CASCADE,
                         CONSTRAINT ""FK_WorkItemDependencies_WorkItems_SourceWorkItemId"" FOREIGN KEY (""SourceWorkItemId"") REFERENCES ""WorkItems"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_WorkItemDependencies_Sprints_SourceSprintId"" FOREIGN KEY (""SourceSprintId"") REFERENCES ""Sprints"" (""Id"") ON DELETE CASCADE,
                         CONSTRAINT ""FK_WorkItemDependencies_Teams_SourceTeamId"" FOREIGN KEY (""SourceTeamId"") REFERENCES ""Teams"" (""Id"") ON DELETE CASCADE,
                         CONSTRAINT ""FK_WorkItemDependencies_Teams_TargetTeamId"" FOREIGN KEY (""TargetTeamId"") REFERENCES ""Teams"" (""Id"") ON DELETE CASCADE,
                         CONSTRAINT ""FK_WorkItemDependencies_Users_ResolvedByUserId"" FOREIGN KEY (""ResolvedByUserId"") REFERENCES ""Users"" (""Id"") ON DELETE SET NULL
@@ -184,7 +187,71 @@ public static class DbInitializer
                 step42Cmd.ExecuteNonQuery();
             }
 
+            using (var step43Cmd = connection.CreateCommand())
+            {
+                step43Cmd.CommandText = @"
+                    CREATE TABLE IF NOT EXISTS ""MessageThreads"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_MessageThreads"" PRIMARY KEY AUTOINCREMENT,
+                        ""OrganizationId"" INTEGER NOT NULL,
+                        ""SubjectCiphertext"" TEXT NOT NULL,
+                        ""SubjectNonce"" TEXT NOT NULL,
+                        ""SubjectTag"" TEXT NOT NULL,
+                        ""KeyVersion"" INTEGER NOT NULL DEFAULT 1,
+                        ""CreatedByUserId"" INTEGER NOT NULL,
+                        ""CreatedAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                        ""LastMessageAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                        CONSTRAINT ""FK_MessageThreads_Organizations_OrganizationId"" FOREIGN KEY (""OrganizationId"") REFERENCES ""Organizations"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_MessageThreads_Users_CreatedByUserId"" FOREIGN KEY (""CreatedByUserId"") REFERENCES ""Users"" (""Id"") ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS ""IX_MessageThreads_Org_LastMessage"" ON ""MessageThreads"" (""OrganizationId"", ""LastMessageAt"" DESC);
+                    CREATE INDEX IF NOT EXISTS ""IX_MessageThreads_Org_CreatedBy"" ON ""MessageThreads"" (""OrganizationId"", ""CreatedByUserId"");
+                    CREATE TABLE IF NOT EXISTS ""MessageParticipants"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_MessageParticipants"" PRIMARY KEY AUTOINCREMENT,
+                        ""OrganizationId"" INTEGER NOT NULL,
+                        ""ThreadId"" INTEGER NOT NULL,
+                        ""UserId"" INTEGER NOT NULL,
+                        ""Role"" TEXT NOT NULL DEFAULT 'To',
+                        ""IsRead"" INTEGER NOT NULL DEFAULT 0,
+                        ""LastReadAt"" TEXT NULL,
+                        CONSTRAINT ""FK_MessageParticipants_Organizations_OrganizationId"" FOREIGN KEY (""OrganizationId"") REFERENCES ""Organizations"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_MessageParticipants_Threads_ThreadId"" FOREIGN KEY (""ThreadId"") REFERENCES ""MessageThreads"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_MessageParticipants_Users_UserId"" FOREIGN KEY (""UserId"") REFERENCES ""Users"" (""Id"") ON DELETE CASCADE
+                    );
+                    CREATE UNIQUE INDEX IF NOT EXISTS ""IX_MessageParticipants_Org_Thread_User"" ON ""MessageParticipants"" (""OrganizationId"", ""ThreadId"", ""UserId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_MessageParticipants_Org_User_Read"" ON ""MessageParticipants"" (""OrganizationId"", ""UserId"", ""IsRead"");
+                    CREATE TABLE IF NOT EXISTS ""Messages"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_Messages"" PRIMARY KEY AUTOINCREMENT,
+                        ""OrganizationId"" INTEGER NOT NULL,
+                        ""ThreadId"" INTEGER NOT NULL,
+                        ""SenderId"" INTEGER NOT NULL,
+                        ""BodyCiphertext"" TEXT NOT NULL,
+                        ""BodyNonce"" TEXT NOT NULL,
+                        ""BodyTag"" TEXT NOT NULL,
+                        ""KeyVersion"" INTEGER NOT NULL DEFAULT 1,
+                        ""CreatedAt"" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                        CONSTRAINT ""FK_Messages_Organizations_OrganizationId"" FOREIGN KEY (""OrganizationId"") REFERENCES ""Organizations"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_Messages_Threads_ThreadId"" FOREIGN KEY (""ThreadId"") REFERENCES ""MessageThreads"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_Messages_Users_SenderId"" FOREIGN KEY (""SenderId"") REFERENCES ""Users"" (""Id"") ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS ""IX_Messages_Org_Thread_Created"" ON ""Messages"" (""OrganizationId"", ""ThreadId"", ""CreatedAt"");
+                    CREATE TABLE IF NOT EXISTS ""MessageMentions"" (
+                        ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_MessageMentions"" PRIMARY KEY AUTOINCREMENT,
+                        ""OrganizationId"" INTEGER NOT NULL,
+                        ""MessageId"" INTEGER NOT NULL,
+                        ""MentionedUserId"" INTEGER NULL,
+                        ""LinkedWorkItemId"" INTEGER NULL,
+                        CONSTRAINT ""FK_MessageMentions_Organizations_OrganizationId"" FOREIGN KEY (""OrganizationId"") REFERENCES ""Organizations"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_MessageMentions_Messages_MessageId"" FOREIGN KEY (""MessageId"") REFERENCES ""Messages"" (""Id"") ON DELETE CASCADE,
+                        CONSTRAINT ""FK_MessageMentions_Users_MentionedUserId"" FOREIGN KEY (""MentionedUserId"") REFERENCES ""Users"" (""Id"") ON DELETE SET NULL,
+                        CONSTRAINT ""FK_MessageMentions_WorkItems_LinkedWorkItemId"" FOREIGN KEY (""LinkedWorkItemId"") REFERENCES ""WorkItems"" (""Id"") ON DELETE SET NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS ""IX_MessageMentions_Org_Message"" ON ""MessageMentions"" (""OrganizationId"", ""MessageId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_MessageMentions_Org_WorkItem"" ON ""MessageMentions"" (""OrganizationId"", ""LinkedWorkItemId"");";
+                step43Cmd.ExecuteNonQuery();
+            }
+
             EnsureColumn(connection, "Notifications", "WindowKey", "TEXT NULL");
+            EnsureColumn(connection, "WorkItemDependencies", "SourceSprintId", "INTEGER NULL");
 
             // 3) Varsayılan organizasyon oluştur (yoksa) ve eski kayıtları ilişkilendir
             long defaultOrgId;
@@ -220,8 +287,41 @@ public static class DbInitializer
                     CREATE INDEX IF NOT EXISTS ""IX_DailyProgressLogs_Org_User_Date"" ON ""DailyProgressLogs"" (""OrganizationId"", ""UserId"", ""Date"");
                     CREATE INDEX IF NOT EXISTS ""IX_Notifications_Org_User_Read"" ON ""Notifications"" (""OrganizationId"", ""UserId"", ""IsRead"");
                     CREATE INDEX IF NOT EXISTS ""IX_Dependencies_Org_Source"" ON ""WorkItemDependencies"" (""OrganizationId"", ""SourceWorkItemId"");
+                    CREATE INDEX IF NOT EXISTS ""IX_Dependencies_Org_SourceSprint"" ON ""WorkItemDependencies"" (""OrganizationId"", ""SourceSprintId"");
                     CREATE INDEX IF NOT EXISTS ""IX_Dependencies_Org_Target"" ON ""WorkItemDependencies"" (""OrganizationId"", ""TargetTeamId"", ""Status"");";
                 backfillCmd.ExecuteNonQuery();
+            }
+
+            // Tür bazlı sıralı SequenceNumber backfill + unique index
+            var seqToUpdate = new List<(int Id, int Seq)>();
+            using (var readItems = connection.CreateCommand())
+            {
+                readItems.CommandText = "SELECT \"Id\", \"OrganizationId\", \"TeamId\", \"Type\", \"SequenceNumber\" FROM \"WorkItems\" ORDER BY \"OrganizationId\", \"TeamId\", \"Type\", \"CreatedAt\", \"Id\";";
+                using var reader = readItems.ExecuteReader();
+                var counters = new Dictionary<string, int>();
+                while (reader.Read())
+                {
+                    var itemId = reader.GetInt32(0);
+                    var key = $"{reader.GetInt32(1)}:{reader.GetInt32(2)}:{reader.GetString(3)}";
+                    counters.TryGetValue(key, out var cur);
+                    var next = cur + 1;
+                    counters[key] = next;
+                    if (reader.GetInt32(4) <= 0)
+                        seqToUpdate.Add((itemId, next));
+                }
+            }
+            foreach (var (itemId, seq) in seqToUpdate)
+            {
+                using var upd = connection.CreateCommand();
+                upd.CommandText = "UPDATE \"WorkItems\" SET \"SequenceNumber\" = @seq WHERE \"Id\" = @id;";
+                var pSeq = upd.CreateParameter(); pSeq.ParameterName = "@seq"; pSeq.Value = seq; upd.Parameters.Add(pSeq);
+                var pId = upd.CreateParameter(); pId.ParameterName = "@id"; pId.Value = itemId; upd.Parameters.Add(pId);
+                upd.ExecuteNonQuery();
+            }
+            using (var idxCmd = connection.CreateCommand())
+            {
+                idxCmd.CommandText = "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_WorkItems_Org_Team_Type_Seq\" ON \"WorkItems\" (\"OrganizationId\", \"TeamId\", \"Type\", \"SequenceNumber\");";
+                idxCmd.ExecuteNonQuery();
             }
         }
 
@@ -419,6 +519,15 @@ public static class DbInitializer
                 Status = "Blocked",
                 CreatedAt = DateTime.UtcNow
             };
+
+            epic.SequenceNumber = 1;
+            feature.SequenceNumber = 1;
+            userStory1.SequenceNumber = 1;
+            userStory2.SequenceNumber = 2;
+            task1.SequenceNumber = 1;
+            task2.SequenceNumber = 2;
+            task3.SequenceNumber = 3;
+            task4.SequenceNumber = 4;
 
             context.WorkItems.AddRange(task1, task2, task3, task4);
             context.SaveChanges();

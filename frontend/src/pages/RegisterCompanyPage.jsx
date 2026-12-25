@@ -37,7 +37,7 @@ export default function RegisterCompanyPage() {
       });
       navigate('/', { replace: true });
     } catch (err) {
-      setError(err.message || 'Şirket ve yönetici hesabı oluşturulamadı.');
+      setError(err.message || 'Çalışma alanı oluşturulamadı.');
     } finally {
       setSubmitting(false);
     }
@@ -62,13 +62,13 @@ export default function RegisterCompanyPage() {
           </div>
           <div>
             <div className="auth-brand-title">ASHURE</div>
-            <div className="auth-brand-sub">Yeni Organizasyon Kaydı</div>
+            <div className="auth-brand-sub">Yeni Çalışma Alanı</div>
           </div>
         </div>
 
-        <h1 className="auth-heading">Yeni Şirket / Patron Hesabı Oluştur</h1>
+        <h1 className="auth-heading">Çalışma Alanınızı Oluşturun</h1>
         <p className="auth-desc">
-          Şirketinize ait izole çalışma alanını oluşturun. Bu kayıt yalnızca organizasyon sahibi (Patron) hesabı içindir.
+          Şirketiniz veya ekibiniz için yeni bir ASHURE çalışma alanı başlatın. Ekip arkadaşlarınızı giriş yaptıktan sonra davet edebilirsiniz.
         </p>
 
         {error && (
@@ -86,7 +86,7 @@ export default function RegisterCompanyPage() {
               type="text"
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
-              placeholder="Örn: Kuzey Teknoloji A.Ş."
+              placeholder="Örn: Acme Teknoloji"
               required
               autoFocus
             />
@@ -94,13 +94,13 @@ export default function RegisterCompanyPage() {
 
           <div className="auth-form-grid">
             <div className="auth-field">
-              <label htmlFor="reg-fullname">Patron Ad Soyad</label>
+              <label htmlFor="reg-fullname">Ad Soyad</label>
               <input
                 id="reg-fullname"
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="Örn: Ahmet Yılmaz"
+                placeholder="Adınız ve soyadınız"
                 required
               />
             </div>
@@ -112,7 +112,7 @@ export default function RegisterCompanyPage() {
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="Örn: ahmet.yilmaz"
+                placeholder="Örn: ad.soyad"
                 autoComplete="username"
                 required
               />
@@ -120,13 +120,13 @@ export default function RegisterCompanyPage() {
           </div>
 
           <div className="auth-field">
-            <label htmlFor="reg-email">Kurumsal E-Posta</label>
+            <label htmlFor="reg-email">Kurumsal E-posta</label>
             <input
               id="reg-email"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="ornek@sirket.com"
+              placeholder="isim@sirket.com"
               autoComplete="email"
               required
             />
@@ -134,7 +134,7 @@ export default function RegisterCompanyPage() {
 
           <div className="auth-form-grid">
             <div className="auth-field">
-              <label htmlFor="reg-password">Güçlü Şifre</label>
+              <label htmlFor="reg-password">Şifre</label>
               <input
                 id="reg-password"
                 type="password"
@@ -153,7 +153,7 @@ export default function RegisterCompanyPage() {
                 type="password"
                 value={passwordConfirm}
                 onChange={(e) => setPasswordConfirm(e.target.value)}
-                placeholder="Şifreyi tekrar giriniz"
+                placeholder="Şifrenizi tekrar girin"
                 autoComplete="new-password"
                 required
               />
@@ -163,7 +163,7 @@ export default function RegisterCompanyPage() {
 
           <button type="submit" className="auth-submit" disabled={submitting}>
             <IconBuilding width={16} height={16} />
-            <span>{submitting ? 'Organizasyon Oluşturuluyor...' : 'Şirket ve Patron Hesabını Oluştur'}</span>
+            <span>{submitting ? 'Çalışma Alanı Oluşturuluyor...' : 'Çalışma Alanını Başlat'}</span>
           </button>
         </form>
 
@@ -177,7 +177,11 @@ export default function RegisterCompanyPage() {
         <div className="auth-footer-note">
           <IconShield width={15} height={15} style={{ flexShrink: 0, color: '#0078D4', marginTop: 1 }} />
           <span>
-            Çalışanlar bu formdan bireysel kayıt oluşturamaz; şirketiniz açıldıktan sonra Patron veya Takım Lideri tarafından Kullanıcı Yönetimi ekranından davet edilir.
+            Mevcut bir ekibe katılmak için yöneticinizin sağladığı bilgilerle{' '}
+            <Link to="/login" className="auth-switch-link">
+              Giriş Yapın
+            </Link>
+            . Ekip arkadaşlarınızı çalışma alanınız açıldıktan sonra Kullanıcı Yönetimi ekranından davet edebilirsiniz.
           </span>
         </div>
       </div>

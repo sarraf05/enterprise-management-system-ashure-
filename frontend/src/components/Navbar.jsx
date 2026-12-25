@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { notificationsApi } from '../services/api';
+import { notificationsApi, messagesApi } from '../services/api';
 import {
   IconUsers,
   IconLogOut,
@@ -12,6 +12,7 @@ import {
   IconCheckCheck,
   IconAlert,
   IconLink,
+  IconMail,
 } from './Icons';
 import './Navbar.css';
 
@@ -56,6 +57,7 @@ export default function Navbar() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifLoading, setNotifLoading] = useState(false);
   const [notifError, setNotifError] = useState(null);
+  const [msgUnreadCount, setMsgUnreadCount] = useState(0);
   const notifWrapperRef = useRef(null);
 
   const loadNotifications = useCallback(async (silent = false) => {
@@ -75,11 +77,38 @@ export default function Navbar() {
     }
   }, [user?.id]);
 
+  const loadUnreadMessages = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const counts = await messagesApi.getUnreadCount();
+      setMsgUnreadCount(Number(counts?.total ?? 0));
+    } catch {
+      // silent background sync
+    }
+  }, [user?.id]);
+
   useEffect(() => {
     loadNotifications(true);
-    const interval = setInterval(() => loadNotifications(true), 60000);
+    loadUnreadMessages();
+    const interval = setInterval(() => {
+      loadNotifications(true);
+      loadUnreadMessages();
+    }, 60000);
     return () => clearInterval(interval);
-  }, [loadNotifications, location.pathname]);
+  }, [loadNotifications, loadUnreadMessages, location.pathname]);
+
+  useEffect(() => {
+    const onMessagesUpdated = (e) => {
+      const nextTotal = e?.detail?.total;
+      if (typeof nextTotal === 'number') {
+        setMsgUnreadCount(nextTotal);
+      } else {
+        loadUnreadMessages();
+      }
+    };
+    window.addEventListener('ashure:messages-updated', onMessagesUpdated);
+    return () => window.removeEventListener('ashure:messages-updated', onMessagesUpdated);
+  }, [loadUnreadMessages]);
 
   useEffect(() => {
     if (!isNotifOpen) return undefined;
@@ -166,6 +195,19 @@ export default function Navbar() {
               <span>Ekipler</span>
             </Link>
 
+            <Link
+              to="/messages"
+              className={`navbar-link navbar-link--messages ${location.pathname.startsWith('/messages') ? 'active' : ''}`}
+            >
+              <IconMail width={15} height={15} />
+              <span>Mesajlar</span>
+              {msgUnreadCount > 0 && (
+                <span className="nav-unread-badge" aria-label={`${msgUnreadCount} okunmamış mesaj`}>
+                  {msgUnreadCount > 99 ? '99+' : msgUnreadCount}
+                </span>
+              )}
+            </Link>
+
             {isAdminOrLeader && (
               <Link
                 to="/users"
@@ -219,17 +261,20 @@ export default function Navbar() {
                     notifications.map((n) => {
                       const isWarning = n.type === 'LowProgressWarning';
                       const isDep = n.type === 'DependencyCreated' || n.type === 'DependencyResolved';
+                      const isMsgMention = n.type === 'MessageMention';
                       return (
                         <div
                           key={n.id}
                           className={`notif-item ${n.isRead ? 'read' : 'unread'}`}
                           role="menuitem"
                         >
-                          <div className={`notif-item-icon ${isWarning ? 'warning' : isDep ? 'dep' : 'info'}`}>
+                          <div className={`notif-item-icon ${isWarning ? 'warning' : isDep || isMsgMention ? 'dep' : 'info'}`}>
                             {isWarning ? (
                               <IconAlert width={15} height={15} />
                             ) : isDep ? (
                               <IconLink width={15} height={15} />
+                            ) : isMsgMention ? (
+                              <IconMail width={15} height={15} />
                             ) : (
                               <IconBell width={15} height={15} />
                             )}

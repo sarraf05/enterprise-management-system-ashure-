@@ -1,16 +1,19 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { teamsApi, sprintsApi, workItemsApi, dependenciesApi } from '../services/api';
 import BacklogView from '../components/BacklogView';
 import SprintView from '../components/SprintView';
-import TeamMembersView from '../components/TeamMembersView';
-import DependenciesView from '../components/DependenciesView';
 import WorkItemDrawer from '../components/WorkItemDrawer';
 import CreateWorkItemModal from '../components/CreateWorkItemModal';
 import CreateSprintModal from '../components/CreateSprintModal';
+import { SkeletonPage, SkeletonSection } from '../components/Skeleton';
+import EmptyState from '../components/EmptyState';
 import { IconAlert, IconCheck, IconUsers, IconLink } from '../components/Icons';
 import { useAuth } from '../context/AuthContext';
 import './TeamDetail.css';
+
+const TeamMembersView = lazy(() => import('../components/TeamMembersView'));
+const DependenciesView = lazy(() => import('../components/DependenciesView'));
 
 export default function TeamDetail() {
   const { id } = useParams();
@@ -222,6 +225,9 @@ export default function TeamDetail() {
     await workItemsApi.create(data);
     const updated = await workItemsApi.getByTeamId(teamId);
     setWorkItems(updated);
+    if (Array.isArray(data?.dependencies) && data.dependencies.length > 0) {
+      await loadDependencies();
+    }
   };
 
   const handleQuickCreateTask = async ({ parentStory, title }) => {
@@ -311,6 +317,9 @@ export default function TeamDetail() {
     const created = await sprintsApi.create(data);
     const updatedSprints = await sprintsApi.getByTeamId(teamId);
     setSprints(updatedSprints);
+    if (Array.isArray(data?.dependencies) && data.dependencies.length > 0) {
+      await loadDependencies();
+    }
     if (created?.id) {
       setPreferredSprintId(created.id);
     }
@@ -339,23 +348,21 @@ export default function TeamDetail() {
   };
 
   if (loading) {
-    return (
-      <div className="team-detail-state">
-        <div className="spinner"></div>
-        <p>Ekip çalışma alanı ve iş listesi yükleniyor...</p>
-      </div>
-    );
+    return <SkeletonPage label="Ekip çalışma alanı ve iş listesi yükleniyor..." />;
   }
 
   if (error || !team) {
     return (
-      <div className="team-detail-error">
-        <h3>Ekip Bulunamadı</h3>
-        <p>{error || 'İstenen ekip veritabanında mevcut değil.'}</p>
-        <Link to="/" className="btn-back">
-          Ekipler Listesine Dön
-        </Link>
-      </div>
+      <EmptyState
+        icon={<IconAlert width={34} height={34} />}
+        title="Ekip Bulunamadı"
+        description={error || 'İstenen ekip veritabanında mevcut değil veya erişim yetkiniz yok.'}
+        action={
+          <Link to="/" className="btn-primary">
+            Ekipler Listesine Dön
+          </Link>
+        }
+      />
     );
   }
 
@@ -371,7 +378,7 @@ export default function TeamDetail() {
     (selectedItem ? !canCreateWorkItemType(selectedItem.type) : false);
 
   return (
-    <div className="team-detail-page">
+    <div className="team-detail-page page-enter">
       {/* Üst Navigasyon & Geri Butonu */}
       <div className="team-top-bar">
         <Link to="/" className="btn-back-link">
@@ -524,7 +531,7 @@ export default function TeamDetail() {
       </div>
 
       {/* Aktif Sekme İçeriği */}
-      <div className="team-tab-content">
+      <div className="team-tab-content tab-panel-enter" key={activeTab}>
         {activeTab === 'backlog' && (
           <BacklogView
             workItems={workItems}
@@ -557,26 +564,40 @@ export default function TeamDetail() {
           />
         )}
         {activeTab === 'members' && (
-          <TeamMembersView
-            members={teamMembers}
-            loading={membersLoading}
-            error={membersError}
-            onRetry={loadMembers}
-            onSelectWorkItem={handleOpenWorkItemById}
-          />
+          <Suspense fallback={<SkeletonSection rows={5} label="Ekip şeffaflık paneli yükleniyor..." />}>
+            <TeamMembersView
+              teamId={teamId}
+              teamName={name}
+              members={teamMembers}
+              loading={membersLoading}
+              error={membersError}
+              onRetry={loadMembers}
+              onSelectWorkItem={handleOpenWorkItemById}
+              onPreviewWorkItem={(workItemId) => {
+                const target = workItems.find((w) => w.id === workItemId);
+                if (target) handlePreviewItem(target);
+              }}
+              onGoToDependencies={() => {
+                setActiveTab('dependencies');
+                loadDependencies();
+              }}
+            />
+          </Suspense>
         )}
         {activeTab === 'dependencies' && (
-          <DependenciesView
-            teamId={teamId}
-            workItems={workItems}
-            teamsDirectory={teamsDirectory}
-            dependencies={dependencies}
-            loading={depsLoading}
-            error={depsError}
-            onRefresh={loadDependencies}
-            onDependencyChanged={handleDependencyChanged}
-            onSelectWorkItem={handleOpenWorkItemById}
-          />
+          <Suspense fallback={<SkeletonSection rows={5} label="Bağımlılıklar yükleniyor..." />}>
+            <DependenciesView
+              teamId={teamId}
+              workItems={workItems}
+              teamsDirectory={teamsDirectory}
+              dependencies={dependencies}
+              loading={depsLoading}
+              error={depsError}
+              onRefresh={loadDependencies}
+              onDependencyChanged={handleDependencyChanged}
+              onSelectWorkItem={handleOpenWorkItemById}
+            />
+          </Suspense>
         )}
       </div>
 
@@ -610,6 +631,7 @@ export default function TeamDetail() {
         teamId={teamId}
         sprints={sprints}
         allWorkItems={workItems}
+        teamsDirectory={teamsDirectory}
         defaultParent={createParent}
         defaultType={createType}
         defaultSprintId={createSprintId}
@@ -620,6 +642,8 @@ export default function TeamDetail() {
       <CreateSprintModal
         isOpen={isCreateSprintOpen}
         teamId={teamId}
+        teamsDirectory={teamsDirectory}
+        workItems={workItems}
         onClose={() => setIsCreateSprintOpen(false)}
         onCreate={handleCreateSprint}
       />

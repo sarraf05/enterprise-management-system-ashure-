@@ -21,7 +21,8 @@ import {
 } from './Icons';
 import {
   getAncestorChain,
-  formatTypeShort,
+  getDisplayNumber,
+  getDisplayCode,
   getSprintPhase,
   PRIORITY_OPTIONS,
   getPriorityLabel,
@@ -354,9 +355,9 @@ export default function SprintView({
                   type="button"
                   className="breadcrumb-item"
                   onClick={() => (onPreviewItem ? onPreviewItem(anc) : onSelectItem(anc))}
-                  title={`${formatTypeShort(anc.type)} #${anc.id}: ${anc.title}`}
+                  title={`${getDisplayCode(anc)}: ${anc.title}`}
                 >
-                  {formatTypeShort(anc.type)} #{anc.id}
+                  {getDisplayCode(anc)}
                 </button>
               </React.Fragment>
             ))
@@ -536,7 +537,7 @@ export default function SprintView({
             <input
               type="text"
               className="filter-search-input"
-              placeholder="#ID veya başlık içinde ara..."
+              placeholder="#1, Story #1 veya başlık içinde ara..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -711,7 +712,7 @@ export default function SprintView({
                     <span>Story</span>
                   </span>
 
-                  <span className="story-row-id">#{story.id}</span>
+                  <span className="story-row-id">#{getDisplayNumber(story)}</span>
 
                   <span className="story-row-title">{story.title}</span>
 
@@ -727,10 +728,10 @@ export default function SprintView({
                     {Number(story?.unresolvedDependencyCount ?? 0) > 0 && (
                       <span
                         className="dep-lock-pill"
-                        title={`Çözülmemiş ${story.unresolvedDependencyCount} dış bağımlılık bekliyor`}
+                        title={`Çözülmemiş ${story.unresolvedDependencyCount} dış bağımlılık bekleniyor`}
                       >
                         <IconLock width={11} height={11} />
-                        <span>Dış Bağımlılık Bekliyor ({story.unresolvedDependencyCount})</span>
+                        <span>Dış Bağımlılık Bekleniyor ({story.unresolvedDependencyCount})</span>
                       </span>
                     )}
 
@@ -746,7 +747,7 @@ export default function SprintView({
                       value={story.status}
                       disabled={isClosedSprint}
                       onChange={(e) => handleStatusSelect(e, story.id, e.target.value)}
-                      aria-label={`#${story.id} durum seçici`}
+                      aria-label={`${getDisplayCode(story)} durum seçici`}
                     >
                       {STATUS_LIST.map((st) => (
                         <option key={st} value={st}>
@@ -837,9 +838,9 @@ export default function SprintView({
                                   disabled={isClosedSprint}
                                   onClick={(e) => e.stopPropagation()}
                                   onChange={(e) => handleToggleTaskCheckbox(e, task)}
-                                  aria-label={`#${task.id} tamamlandı olarak işaretle`}
+                                  aria-label={`${getDisplayCode(task)} tamamlandı olarak işaretle`}
                                 />
-                                <span className="subtask-id">#{task.id}</span>
+                                <span className="subtask-id">#{getDisplayNumber(task)}</span>
                                 <span className="subtask-title">{task.title}</span>
 
                                 <div
@@ -933,7 +934,7 @@ export default function SprintView({
                     >
                       <div className="standalone-task-main">
                         <div className="standalone-task-title-line">
-                          <span className="subtask-id">#{bug.id}</span>
+                          <span className="subtask-id">#{getDisplayNumber(bug)}</span>
                           <span className="subtask-title">{bug.title}</span>
                         </div>
                         {renderBreadcrumb(bug)}
@@ -947,7 +948,7 @@ export default function SprintView({
                           value={bug.status}
                           disabled={isClosedSprint}
                           onChange={(e) => handleStatusSelect(e, bug.id, e.target.value)}
-                          aria-label={`#${bug.id} durum seçici`}
+                          aria-label={`${getDisplayCode(bug)} durum seçici`}
                         >
                           {STATUS_LIST.map((st) => (
                             <option key={st} value={st}>
@@ -998,11 +999,11 @@ export default function SprintView({
                         disabled={isClosedSprint}
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => handleToggleTaskCheckbox(e, task)}
-                        aria-label={`#${task.id} tamamlandı olarak işaretle`}
+                        aria-label={`${getDisplayCode(task)} tamamlandı olarak işaretle`}
                       />
                       <div className="standalone-task-main">
                         <div className="standalone-task-title-line">
-                          <span className="subtask-id">#{task.id}</span>
+                          <span className="subtask-id">#{getDisplayNumber(task)}</span>
                           <span className="subtask-title">{task.title}</span>
                         </div>
                         {renderBreadcrumb(task)}
@@ -1088,7 +1089,7 @@ export default function SprintView({
                               {isBug ? <IconBug width={11} height={11} /> : <IconUserStory width={11} height={11} />}
                               <span>{isBug ? 'Bug' : 'Story'}</span>
                             </span>
-                            <span className="kanban-card-id">#{card.id}</span>
+                            <span className="kanban-card-id">#{getDisplayNumber(card)}</span>
                           </div>
 
                           {/* Tam Bağlam Yolu */}
@@ -1109,10 +1110,10 @@ export default function SprintView({
                             {!isBug && Number(card?.unresolvedDependencyCount ?? 0) > 0 && (
                               <span
                                 className="dep-lock-pill dep-lock-pill--sm"
-                                title={`Çözülmemiş ${card.unresolvedDependencyCount} dış bağımlılık bekliyor`}
+                                title={`Çözülmemiş ${card.unresolvedDependencyCount} dış bağımlılık bekleniyor`}
                               >
                                 <IconLock width={10} height={10} />
-                                <span>Dış Bağımlılık Bekliyor</span>
+                                <span>Dış Bağımlılık Bekleniyor</span>
                               </span>
                             )}
                           </div>
@@ -1159,7 +1160,7 @@ export default function SprintView({
                               value={card.status}
                               disabled={isClosedSprint}
                               onChange={(e) => handleStatusSelect(e, card.id, e.target.value)}
-                              aria-label={`#${card.id} hızlı durum değiştir`}
+                              aria-label={`${getDisplayCode(card)} hızlı durum değiştir`}
                             >
                               {STATUS_LIST.map((st) => (
                                 <option key={st} value={st}>

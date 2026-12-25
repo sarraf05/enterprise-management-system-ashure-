@@ -22,6 +22,10 @@ public class AppDbContext : DbContext
     public DbSet<DailyProgressLog> DailyProgressLogs => Set<DailyProgressLog>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<WorkItemDependency> WorkItemDependencies => Set<WorkItemDependency>();
+    public DbSet<MessageThread> MessageThreads => Set<MessageThread>();
+    public DbSet<MessageParticipant> MessageParticipants => Set<MessageParticipant>();
+    public DbSet<Message> Messages => Set<Message>();
+    public DbSet<MessageMention> MessageMentions => Set<MessageMention>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -56,6 +60,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<Sprint>(entity =>
         {
             entity.HasKey(s => s.Id);
+            entity.HasIndex(s => new { s.OrganizationId, s.TeamId });
             entity.Property(s => s.Name).IsRequired().HasMaxLength(100);
             entity.Property(s => s.IsActive).HasDefaultValue(true);
             entity.Property(s => s.IsClosed).HasDefaultValue(false);
@@ -70,6 +75,10 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<WorkItem>(entity =>
         {
             entity.HasKey(w => w.Id);
+            entity.HasIndex(w => new { w.OrganizationId, w.TeamId, w.Type, w.SequenceNumber }).IsUnique();
+            entity.HasIndex(w => new { w.OrganizationId, w.TeamId, w.SprintId, w.Status });
+            entity.HasIndex(w => new { w.OrganizationId, w.TeamId, w.AssigneeUserId });
+            entity.Property(w => w.SequenceNumber).HasDefaultValue(0);
             entity.Property(w => w.Title).IsRequired().HasMaxLength(300);
             entity.Property(w => w.Type).IsRequired().HasMaxLength(50);
             entity.Property(w => w.Priority).IsRequired().HasMaxLength(20).HasDefaultValue("Medium");
@@ -130,6 +139,7 @@ public class AppDbContext : DbContext
         {
             entity.HasKey(u => u.Id);
             entity.HasIndex(u => u.OrganizationId);
+            entity.HasIndex(u => new { u.OrganizationId, u.TeamId });
             entity.HasIndex(u => u.Username).IsUnique();
             entity.HasIndex(u => u.Email).IsUnique();
             entity.Property(u => u.Role).IsRequired().HasMaxLength(20).HasDefaultValue("Member");
@@ -173,6 +183,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<AuditLog>(entity =>
         {
             entity.HasKey(a => a.Id);
+            entity.HasIndex(a => new { a.OrganizationId, a.CreatedAt });
             entity.Property(a => a.Action).IsRequired().HasMaxLength(80);
             entity.Property(a => a.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.HasOne(a => a.User)
@@ -223,6 +234,7 @@ public class AppDbContext : DbContext
         {
             entity.HasKey(d => d.Id);
             entity.HasIndex(d => new { d.OrganizationId, d.SourceWorkItemId });
+            entity.HasIndex(d => new { d.OrganizationId, d.SourceSprintId });
             entity.HasIndex(d => new { d.OrganizationId, d.TargetTeamId, d.Status });
             entity.Property(d => d.Description).IsRequired().HasMaxLength(1000);
             entity.Property(d => d.Status).IsRequired().HasMaxLength(30).HasDefaultValue("Pending");
@@ -235,6 +247,10 @@ public class AppDbContext : DbContext
                   .WithMany()
                   .HasForeignKey(d => d.SourceWorkItemId)
                   .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(d => d.SourceSprint)
+                  .WithMany()
+                  .HasForeignKey(d => d.SourceSprintId)
+                  .OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(d => d.SourceTeam)
                   .WithMany()
                   .HasForeignKey(d => d.SourceTeamId)
@@ -246,6 +262,97 @@ public class AppDbContext : DbContext
             entity.HasOne(d => d.ResolvedByUser)
                   .WithMany()
                   .HasForeignKey(d => d.ResolvedByUserId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // 13. MessageThread Konfigürasyonu
+        modelBuilder.Entity<MessageThread>(entity =>
+        {
+            entity.HasKey(t => t.Id);
+            entity.HasIndex(t => new { t.OrganizationId, t.LastMessageAt });
+            entity.HasIndex(t => new { t.OrganizationId, t.CreatedByUserId });
+            entity.Property(t => t.SubjectCiphertext).IsRequired();
+            entity.Property(t => t.SubjectNonce).IsRequired().HasMaxLength(64);
+            entity.Property(t => t.SubjectTag).IsRequired().HasMaxLength(64);
+            entity.Property(t => t.KeyVersion).HasDefaultValue(1);
+            entity.Property(t => t.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.Property(t => t.LastMessageAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.HasOne(t => t.Organization)
+                  .WithMany()
+                  .HasForeignKey(t => t.OrganizationId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(t => t.CreatedByUser)
+                  .WithMany()
+                  .HasForeignKey(t => t.CreatedByUserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 14. MessageParticipant Konfigürasyonu
+        modelBuilder.Entity<MessageParticipant>(entity =>
+        {
+            entity.HasKey(p => p.Id);
+            entity.HasIndex(p => new { p.OrganizationId, p.ThreadId, p.UserId }).IsUnique();
+            entity.HasIndex(p => new { p.OrganizationId, p.UserId, p.IsRead });
+            entity.Property(p => p.Role).IsRequired().HasMaxLength(10).HasDefaultValue("To");
+            entity.HasOne(p => p.Organization)
+                  .WithMany()
+                  .HasForeignKey(p => p.OrganizationId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(p => p.Thread)
+                  .WithMany(t => t.Participants)
+                  .HasForeignKey(p => p.ThreadId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(p => p.User)
+                  .WithMany()
+                  .HasForeignKey(p => p.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 15. Message Konfigürasyonu
+        modelBuilder.Entity<Message>(entity =>
+        {
+            entity.HasKey(m => m.Id);
+            entity.HasIndex(m => new { m.OrganizationId, m.ThreadId, m.CreatedAt });
+            entity.Property(m => m.BodyCiphertext).IsRequired();
+            entity.Property(m => m.BodyNonce).IsRequired().HasMaxLength(64);
+            entity.Property(m => m.BodyTag).IsRequired().HasMaxLength(64);
+            entity.Property(m => m.KeyVersion).HasDefaultValue(1);
+            entity.Property(m => m.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.HasOne(m => m.Organization)
+                  .WithMany()
+                  .HasForeignKey(m => m.OrganizationId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(m => m.Thread)
+                  .WithMany(t => t.Messages)
+                  .HasForeignKey(m => m.ThreadId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(m => m.Sender)
+                  .WithMany()
+                  .HasForeignKey(m => m.SenderId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 16. MessageMention Konfigürasyonu
+        modelBuilder.Entity<MessageMention>(entity =>
+        {
+            entity.HasKey(mm => mm.Id);
+            entity.HasIndex(mm => new { mm.OrganizationId, mm.MessageId });
+            entity.HasIndex(mm => new { mm.OrganizationId, mm.LinkedWorkItemId });
+            entity.HasOne(mm => mm.Organization)
+                  .WithMany()
+                  .HasForeignKey(mm => mm.OrganizationId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(mm => mm.Message)
+                  .WithMany(m => m.Mentions)
+                  .HasForeignKey(mm => mm.MessageId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(mm => mm.MentionedUser)
+                  .WithMany()
+                  .HasForeignKey(mm => mm.MentionedUserId)
+                  .OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(mm => mm.LinkedWorkItem)
+                  .WithMany()
+                  .HasForeignKey(mm => mm.LinkedWorkItemId)
                   .OnDelete(DeleteBehavior.SetNull);
         });
     }

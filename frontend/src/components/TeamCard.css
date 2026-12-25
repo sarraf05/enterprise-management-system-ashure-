@@ -14,7 +14,7 @@
 .team-card:hover {
   transform: translateY(-3px);
   box-shadow: var(--shadow-card-hover);
-  border-color: var(--color-border-hover);
+  border-color: rgba(0, 120, 212, 0.35);
 }
 
 .team-card-accent {

@@ -27,6 +27,8 @@
   text-decoration: none;
   color: #ffffff;
   transition: opacity 0.15s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .navbar-brand:hover {
@@ -71,6 +73,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .user-info {
@@ -128,6 +131,8 @@
   text-decoration: none;
   font-size: 0.85rem;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
@@ -135,6 +140,21 @@
 .navbar-link.active {
   background: rgba(255, 255, 255, 0.18);
   color: #FFFFFF;
+}
+
+.nav-unread-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #DC2626;
+  color: #FFFFFF;
+  font-size: 0.68rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
 }
 
 .btn-logout {
@@ -148,6 +168,8 @@
   color: #FFFFFF;
   font-size: 0.8rem;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.15s ease;
 }
@@ -374,9 +396,104 @@
   color: #94A3B8;
 }
 
+@media (max-width: 1120px) {
+  .navbar-container {
+    padding: 0 18px;
+    gap: 12px;
+  }
+
+  .navbar-left {
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .brand-tag--org {
+    display: none;
+  }
+
+  .navbar-link {
+    padding: 6px 10px;
+    font-size: 0.82rem;
+  }
+}
+
+@media (max-width: 920px) {
+  .navbar-container {
+    padding: 0 14px;
+    gap: 10px;
+  }
+
+  .navbar-left {
+    gap: 10px;
+  }
+
+  .navbar-links {
+    gap: 4px;
+  }
+
+  .navbar-link {
+    padding: 6px 9px;
+    font-size: 0.81rem;
+    gap: 5px;
+  }
+
+  .navbar-user {
+    gap: 8px;
+  }
+
+  .user-info,
+  .btn-logout span {
+    display: none;
+  }
+
+  .btn-logout {
+    padding: 6px 8px;
+  }
+}
+
 @media (max-width: 640px) {
   .navbar-container {
-    padding: 0 12px;
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .navbar-left {
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .navbar-brand {
+    gap: 7px;
+  }
+
+  .brand-name {
+    font-size: 0.96rem;
+    letter-spacing: 0.4px;
+  }
+
+  .navbar-links {
+    gap: 4px;
+  }
+
+  .navbar-link {
+    padding: 6px 8px;
+    font-size: 0.78rem;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  .navbar-user {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .notif-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .btn-logout {
+    padding: 6px 8px;
   }
 
   .brand-tag,
@@ -391,6 +508,12 @@
     left: 12px;
     right: 12px;
     width: auto;
+  }
+}
+
+@media (max-width: 520px) {
+  .user-avatar {
+    display: none;
   }
 }
 

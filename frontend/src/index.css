@@ -427,4 +427,45 @@ select {
   padding: 2px 6px;
 }
 
+/* =============================================
+   Phase 5: Erişilebilir Odak, Dinamik Geçişler ve Azaltılmış Hareket
+   ============================================= */
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
 
+button:focus:not(:focus-visible),
+a:focus:not(:focus-visible) {
+  outline: none;
+}
+
+@keyframes ashFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-enter {
+  animation: ashFadeSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tab-panel-enter {
+  animation: ashFadeSlideIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

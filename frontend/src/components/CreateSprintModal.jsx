@@ -1,14 +1,33 @@
-import React, { useState, useEffect } from 'react';
-import { IconClose, IconCalendar } from './Icons';
+import React, { useState, useEffect, useMemo } from 'react';
+import { IconCalendar } from './Icons';
+import WideModal from './WideModal';
+import DependencyLinesEditor, { validateDependencyRows } from './DependencyLinesEditor';
+import { useAuth } from '../context/AuthContext';
 import './TeamModal.css';
 
-export default function CreateSprintModal({ isOpen, teamId, onClose, onCreate }) {
+export default function CreateSprintModal({
+  isOpen,
+  teamId,
+  teamsDirectory = [],
+  workItems = [],
+  onClose,
+  onCreate,
+}) {
+  const { isPatron, isLeader, hasPermission } = useAuth();
+  const canManageDeps = isPatron || isLeader || hasPermission('canManageDependencies');
+
   const [name, setName] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [isActive, setIsActive] = useState(true);
+  const [dependencyRows, setDependencyRows] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  const selectableStories = useMemo(
+    () => (Array.isArray(workItems) ? workItems : []).filter((w) => w.type === 'UserStory' && w.status !== 'Closed'),
+    [workItems]
+  );
 
   useEffect(() => {
     if (isOpen) {
@@ -20,11 +39,10 @@ export default function CreateSprintModal({ isOpen, teamId, onClose, onCreate })
       setStartDate(today.toISOString().split('T')[0]);
       setEndDate(twoWeeksLater.toISOString().split('T')[0]);
       setIsActive(true);
+      setDependencyRows([]);
       setError('');
     }
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -41,6 +59,16 @@ export default function CreateSprintModal({ isOpen, teamId, onClose, onCreate })
       return;
     }
 
+    let dependenciesPayload = [];
+    if (canManageDeps && dependencyRows.length > 0) {
+      const validation = validateDependencyRows(dependencyRows);
+      if (!validation.valid) {
+        setError(validation.error);
+        return;
+      }
+      dependenciesPayload = validation.payload;
+    }
+
     setIsSubmitting(true);
     setError('');
 
@@ -51,6 +79,7 @@ export default function CreateSprintModal({ isOpen, teamId, onClose, onCreate })
         startDate: new Date(startDate).toISOString(),
         endDate: new Date(endDate).toISOString(),
         isActive,
+        ...(dependenciesPayload.length > 0 ? { dependencies: dependenciesPayload } : {}),
       });
       onClose();
     } catch (err) {
@@ -61,35 +90,52 @@ export default function CreateSprintModal({ isOpen, teamId, onClose, onCreate })
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div className="modal-title-wrap">
-            <span
-              className="modal-color-preview"
-              style={{
-                backgroundColor: '#EFF6FC',
-                color: '#0078D4',
-                width: '30px',
-                height: '30px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: '8px',
-              }}
-            >
-              <IconCalendar width={16} height={16} />
-            </span>
-            <h2 className="modal-title">Yeni Sprint Oluştur</h2>
-          </div>
-          <button type="button" className="modal-close-btn" onClick={onClose} title="Kapat">
-            <IconClose width={18} height={18} />
+    <WideModal
+      isOpen={isOpen}
+      title="Yeni Sprint Oluştur"
+      subtitle="Sprint dönemi bilgilerini girin ve gerekirse diğer birimlerden beklenen bağımlılıkları tanımlayın."
+      icon={
+        <span
+          className="modal-color-preview"
+          style={{
+            backgroundColor: '#EFF6FC',
+            color: '#0078D4',
+            width: '34px',
+            height: '34px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: '10px',
+          }}
+        >
+          <IconCalendar width={17} height={17} />
+        </span>
+      }
+      error={error}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn-cancel"
+            onClick={onClose}
+            disabled={isSubmitting}
+          >
+            Vazgeç
           </button>
-        </div>
-
-        {error && <div className="modal-error">{error}</div>}
-
-        <form onSubmit={handleSubmit} className="modal-form">
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? 'Oluşturuluyor...' : 'Sprinti Oluştur'}
+          </button>
+        </>
+      }
+    >
+      <div className={canManageDeps ? 'wide-modal-grid' : 'wide-modal-col'}>
+        <div className="wide-modal-col">
           <div className="form-group">
             <label htmlFor="sprint-name">
               Sprint Adı <span className="required">*</span>
@@ -105,7 +151,7 @@ export default function CreateSprintModal({ isOpen, teamId, onClose, onCreate })
             />
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
+          <div className="form-row-two">
             <div className="form-group">
               <label htmlFor="sprint-start">
                 Başlangıç Tarihi <span className="required">*</span>
@@ -146,26 +192,24 @@ export default function CreateSprintModal({ isOpen, teamId, onClose, onCreate })
               </div>
             </label>
           </div>
+        </div>
 
-          <div className="modal-footer">
-            <button
-              type="button"
-              className="btn-cancel"
-              onClick={onClose}
+        {canManageDeps && (
+          <div className="wide-modal-col">
+            <DependencyLinesEditor
+              rows={dependencyRows}
+              onChange={setDependencyRows}
+              teamsDirectory={teamsDirectory}
+              currentTeamId={teamId}
+              selectableStories={selectableStories}
+              showSourceStorySelector
               disabled={isSubmitting}
-            >
-              Vazgeç
-            </button>
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={isSubmitting}
-            >
-              {isSubmitting ? 'Oluşturuluyor...' : 'Sprinti Oluştur'}
-            </button>
+              title="Dış Birim Bağımlılığı Ekle"
+              hint="Sprint oluşturulurken diğer birimlere bağımlılık talebi iletebilirsiniz. Seçili bir User Story yoksa doğrudan sprint seviyesinde kaydedilir."
+            />
           </div>
-        </form>
+        )}
       </div>
-    </div>
+    </WideModal>
   );
 }

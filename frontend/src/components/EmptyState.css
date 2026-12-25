@@ -1,0 +1,53 @@
+.ash-empty-state {
+  background: #FFFFFF;
+  border: 1px dashed #CBD5E1;
+  border-radius: 14px;
+  padding: 48px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.ash-empty-state--compact {
+  padding: 28px 18px;
+}
+
+.ash-empty-icon {
+  width: 60px;
+  height: 60px;
+  border-radius: 16px;
+  background: #F1F5F9;
+  color: #64748B;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.ash-empty-state--compact .ash-empty-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+}
+
+.ash-empty-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.ash-empty-desc {
+  margin: 0;
+  font-size: 0.87rem;
+  color: #64748B;
+  max-width: 420px;
+  line-height: 1.5;
+}
+
+.ash-empty-action {
+  margin-top: 8px;
+}

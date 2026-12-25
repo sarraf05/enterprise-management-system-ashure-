@@ -11,7 +11,9 @@ public class WorkItemDependency
 
     public int OrganizationId { get; set; }
 
-    public int SourceWorkItemId { get; set; }
+    public int? SourceWorkItemId { get; set; }
+
+    public int? SourceSprintId { get; set; }
 
     public int SourceTeamId { get; set; }
 
@@ -39,6 +41,9 @@ public class WorkItemDependency
 
     [ForeignKey(nameof(SourceWorkItemId))]
     public WorkItem? SourceWorkItem { get; set; }
+
+    [ForeignKey(nameof(SourceSprintId))]
+    public Sprint? SourceSprint { get; set; }
 
     [ForeignKey(nameof(SourceTeamId))]
     public Team? SourceTeam { get; set; }

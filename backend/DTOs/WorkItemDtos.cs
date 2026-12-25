@@ -38,6 +38,8 @@ public class CreateWorkItemDto
     public string Status { get; set; } = "New";
 
     public int? AssigneeUserId { get; set; }
+
+    public List<InlineDependencyDto>? Dependencies { get; set; }
 }
 
 public class UpdateWorkItemDto
@@ -68,6 +70,8 @@ public class UpdateWorkItemDto
     public string? Status { get; set; }
 
     public int? AssigneeUserId { get; set; }
+
+    public List<InlineDependencyDto>? Dependencies { get; set; }
 }
 
 public class CreateWorkItemCommentDto

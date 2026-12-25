@@ -25,6 +25,36 @@ export function setUnauthorizedHandler(fn) {
   onUnauthorizedCallback = fn;
 }
 
+const HTTP_STATUS_FALLBACKS = {
+  400: 'Gönderilen bilgiler geçersiz. Lütfen alanları kontrol ediniz.',
+  401: 'Oturumunuzun süresi dolmuş veya kimlik doğrulama başarısız.',
+  403: 'Bu işlemi gerçekleştirme yetkiniz bulunmamaktadır.',
+  404: 'İstenen kayıt bulunamadı.',
+  409: 'İşlem mevcut kayıt durumuyla çakışıyor.',
+  429: 'Çok fazla istek gönderildi. Lütfen kısa süre sonra tekrar deneyiniz.',
+  500: 'Sunucu tarafında beklenmeyen bir hata oluştu. Lütfen daha sonra tekrar deneyiniz.',
+};
+
+async function parseErrorMessage(res, fallback) {
+  try {
+    const data = await res.json();
+    if (data && typeof data === 'object') {
+      if (typeof data.detail === 'string' && data.detail.trim()) return data.detail.trim();
+      if (typeof data.message === 'string' && data.message.trim()) return data.message.trim();
+      if (data.errors && typeof data.errors === 'object') {
+        const firstErr = Object.values(data.errors)
+          .flat()
+          .find((v) => typeof v === 'string' && v.trim());
+        if (firstErr) return firstErr.trim();
+      }
+      if (typeof data.title === 'string' && data.title.trim()) return data.title.trim();
+    }
+  } catch {
+    // Non-JSON or empty error payload — fall through to localized status message
+  }
+  return HTTP_STATUS_FALLBACKS[res.status] || `${fallback} (HTTP ${res.status})`;
+}
+
 async function tryRefreshAccessToken() {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
@@ -91,42 +121,52 @@ async function apiFetch(path, options = {}, { retryOn401 = true, skipAuth = fals
   return res;
 }
 
-async function parseErrorMessage(res, fallback) {
-  try {
-    const data = await res.json();
-    if (data && data.message) return data.message;
-  } catch {
-    // ignore JSON parse error
+/**
+ * Unified request helper: centralizes auth headers, JSON serialization,
+ * RFC 7807 ProblemDetails / localized Turkish HTTP status error parsing,
+ * and automatic one-shot refresh on 401.
+ */
+async function apiRequest(path, { method = 'GET', body, headers, fallbackError = 'İşlem gerçekleştirilemedi', retryOn401 = true, skipAuth = false } = {}) {
+  const options = { method, headers };
+  if (body !== undefined) {
+    options.body = typeof body === 'string' ? body : JSON.stringify(body);
   }
-  return `${fallback} (HTTP ${res.status})`;
+  const res = await apiFetch(path, options, { retryOn401, skipAuth });
+  if (!res.ok) {
+    const err = new Error(await parseErrorMessage(res, fallbackError));
+    err.status = res.status;
+    throw err;
+  }
+  if (res.status === 204) return null;
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json') || contentType.includes('application/problem+json')) {
+    return res.json();
+  }
+  return null;
 }
 
 export const authApi = {
   async registerCompany(payload) {
-    const res = await apiFetch(
-      '/auth/register-company',
-      { method: 'POST', body: JSON.stringify(payload) },
-      { skipAuth: true, retryOn401: false }
-    );
-    if (!res.ok) {
-      throw new Error(await parseErrorMessage(res, 'Şirket ve yönetici hesabı oluşturulamadı'));
-    }
-    const data = await res.json();
-    setAccessToken(data.accessToken);
+    const data = await apiRequest('/auth/register-company', {
+      method: 'POST',
+      body: payload,
+      skipAuth: true,
+      retryOn401: false,
+      fallbackError: 'Şirket ve yönetici hesabı oluşturulamadı',
+    });
+    setAccessToken(data?.accessToken);
     return data;
   },
 
   async login(username, password) {
-    const res = await apiFetch(
-      '/auth/login',
-      { method: 'POST', body: JSON.stringify({ username, password }) },
-      { skipAuth: true, retryOn401: false }
-    );
-    if (!res.ok) {
-      throw new Error(await parseErrorMessage(res, 'Giriş başarısız'));
-    }
-    const data = await res.json();
-    setAccessToken(data.accessToken);
+    const data = await apiRequest('/auth/login', {
+      method: 'POST',
+      body: { username, password },
+      skipAuth: true,
+      retryOn401: false,
+      fallbackError: 'Giriş başarısız',
+    });
+    setAccessToken(data?.accessToken);
     return data;
   },
 
@@ -139,251 +179,214 @@ export const authApi = {
     setAccessToken(null);
   },
 
-  async me() {
-    const res = await apiFetch('/auth/me', { method: 'GET' });
-    if (!res.ok) {
-      throw new Error(await parseErrorMessage(res, 'Kullanıcı bilgisi alınamadı'));
-    }
-    return res.json();
-  },
+  me: () => apiRequest('/auth/me', { fallbackError: 'Kullanıcı bilgisi alınamadı' }),
 
   async changePassword(currentPassword, newPassword) {
-    const res = await apiFetch('/auth/change-password', {
+    const data = await apiRequest('/auth/change-password', {
       method: 'POST',
-      body: JSON.stringify({ currentPassword, newPassword }),
+      body: { currentPassword, newPassword },
+      fallbackError: 'Şifre değiştirilemedi',
     });
-    if (!res.ok) {
-      throw new Error(await parseErrorMessage(res, 'Şifre değiştirilemedi'));
-    }
-    const data = await res.json();
-    if (data.accessToken) setAccessToken(data.accessToken);
+    if (data?.accessToken) setAccessToken(data.accessToken);
     return data;
   },
 };
 
 export const usersApi = {
-  async getAll() {
-    const res = await apiFetch('/users');
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Kullanıcılar yüklenemedi'));
-    return res.json();
-  },
+  getAll: () => apiRequest('/users', { fallbackError: 'Kullanıcılar yüklenemedi' }),
 
-  async create(userData) {
-    const res = await apiFetch('/users', {
-      method: 'POST',
-      body: JSON.stringify(userData),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Kullanıcı oluşturulamadı'));
-    return res.json();
-  },
+  create: (userData) =>
+    apiRequest('/users', { method: 'POST', body: userData, fallbackError: 'Kullanıcı oluşturulamadı' }),
 
-  async updateStatus(id, isActive) {
-    const res = await apiFetch(`/users/${id}/status`, {
+  updateStatus: (id, isActive) =>
+    apiRequest(`/users/${id}/status`, {
       method: 'PUT',
-      body: JSON.stringify({ isActive }),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Kullanıcı durumu güncellenemedi'));
-    return res.json();
-  },
+      body: { isActive },
+      fallbackError: 'Kullanıcı durumu güncellenemedi',
+    }),
 
-  async resetPassword(id, newPassword) {
-    const res = await apiFetch(`/users/${id}/reset-password`, {
+  resetPassword: (id, newPassword) =>
+    apiRequest(`/users/${id}/reset-password`, {
       method: 'POST',
-      body: JSON.stringify({ newPassword }),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Şifre sıfırlanamadı'));
-    return res.json();
-  },
+      body: { newPassword },
+      fallbackError: 'Şifre sıfırlanamadı',
+    }),
 
-  async updatePermissions(id, permissions) {
-    const res = await apiFetch(`/users/${id}/permissions`, {
+  updatePermissions: (id, permissions) =>
+    apiRequest(`/users/${id}/permissions`, {
       method: 'PUT',
-      body: JSON.stringify(permissions),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Yetkiler güncellenemedi'));
-    return res.json();
-  },
+      body: permissions,
+      fallbackError: 'Yetkiler güncellenemedi',
+    }),
 
-  async getAuditLogs(limit = 100) {
-    const res = await apiFetch(`/audit-logs?limit=${encodeURIComponent(limit)}`);
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Denetim kayıtları yüklenemedi'));
-    return res.json();
+  updateDailyLimit: (id, dailyLimit) =>
+    apiRequest(`/users/${id}/daily-limit`, {
+      method: 'PATCH',
+      body: { dailyLimit: Number(dailyLimit) },
+      fallbackError: 'Günlük limit güncellenemedi',
+    }),
+
+  getAuditLogs: (limit = 50) => {
+    const clamped = Math.max(1, Math.min(50, Number(limit) || 50));
+    return apiRequest(`/audit-logs?limit=${encodeURIComponent(clamped)}`, {
+      fallbackError: 'Denetim kayıtları yüklenemedi',
+    });
   },
 };
 
 export const teamsApi = {
-  async getAll() {
-    const res = await apiFetch('/teams');
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Ekipler yüklenemedi'));
-    return res.json();
-  },
+  getAll: () => apiRequest('/teams', { fallbackError: 'Ekipler yüklenemedi' }),
 
-  async getById(id) {
-    const res = await apiFetch(`/teams/${id}`);
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Ekip bulunamadı'));
-    return res.json();
-  },
+  getById: (id) => apiRequest(`/teams/${id}`, { fallbackError: 'Ekip bulunamadı' }),
 
-  async create(teamData) {
-    const res = await apiFetch('/teams', {
-      method: 'POST',
-      body: JSON.stringify(teamData),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Ekip oluşturulamadı'));
-    return res.json();
-  },
+  create: (teamData) =>
+    apiRequest('/teams', { method: 'POST', body: teamData, fallbackError: 'Ekip oluşturulamadı' }),
 
-  async update(id, teamData) {
-    const res = await apiFetch(`/teams/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(teamData),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Ekip güncellenemedi'));
-    return res.json();
-  },
+  update: (id, teamData) =>
+    apiRequest(`/teams/${id}`, { method: 'PUT', body: teamData, fallbackError: 'Ekip güncellenemedi' }),
 
-  async getDirectory() {
-    const res = await apiFetch('/teams/directory');
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Ekip rehberi yüklenemedi'));
-    return res.json();
-  },
+  getDirectory: () => apiRequest('/teams/directory', { fallbackError: 'Ekip rehberi yüklenemedi' }),
 
-  async getMembers(teamId) {
-    const res = await apiFetch(`/teams/${teamId}/members`);
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Ekip üyeleri yüklenemedi'));
-    return res.json();
-  },
+  getMembers: (teamId) =>
+    apiRequest(`/teams/${teamId}/members`, { fallbackError: 'Ekip üyeleri yüklenemedi' }),
+
+  getTransparencySummary: (teamId, range = 'sprint') =>
+    apiRequest(`/teams/${teamId}/transparency-summary?range=${encodeURIComponent(range || 'sprint')}`, {
+      fallbackError: 'Ekip şeffaflık özeti yüklenemedi',
+    }),
+};
+
+export const organizationsApi = {
+  getTransparencySummary: (period = 'active') =>
+    apiRequest(`/organizations/transparency-summary?period=${encodeURIComponent(period || 'active')}`, {
+      fallbackError: 'Şirket geneli ekip şeffaflık özeti yüklenemedi',
+    }),
 };
 
 export const sprintsApi = {
-  async getByTeamId(teamId) {
-    const res = await apiFetch(`/teams/${teamId}/sprints`);
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Sprintler yüklenemedi'));
-    return res.json();
-  },
+  getByTeamId: (teamId) =>
+    apiRequest(`/teams/${teamId}/sprints`, { fallbackError: 'Sprintler yüklenemedi' }),
 
-  async create(sprintData) {
-    const res = await apiFetch('/sprints', {
-      method: 'POST',
-      body: JSON.stringify(sprintData),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Sprint oluşturulamadı'));
-    return res.json();
-  },
+  create: (sprintData) =>
+    apiRequest('/sprints', { method: 'POST', body: sprintData, fallbackError: 'Sprint oluşturulamadı' }),
 
-  async close(sprintId, targetSprintId = null) {
-    const res = await apiFetch(`/sprints/${sprintId}/close`, {
+  close: (sprintId, targetSprintId = null) =>
+    apiRequest(`/sprints/${sprintId}/close`, {
       method: 'POST',
-      body: JSON.stringify({ targetSprintId }),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Sprint kapatılamadı'));
-    return res.json();
-  },
+      body: { targetSprintId },
+      fallbackError: 'Sprint kapatılamadı',
+    }),
 
-  async reopen(sprintId) {
-    const res = await apiFetch(`/sprints/${sprintId}/reopen`, {
+  reopen: (sprintId) =>
+    apiRequest(`/sprints/${sprintId}/reopen`, {
       method: 'POST',
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Sprint yeniden açılamadı'));
-    return res.json();
-  },
+      fallbackError: 'Sprint yeniden açılamadı',
+    }),
 };
 
 export const workItemsApi = {
-  async getByTeamId(teamId) {
-    const res = await apiFetch(`/teams/${teamId}/workitems`);
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'İş öğeleri yüklenemedi'));
-    return res.json();
-  },
+  getByTeamId: (teamId) =>
+    apiRequest(`/teams/${teamId}/workitems`, { fallbackError: 'İş öğeleri yüklenemedi' }),
 
-  async getById(id) {
-    const res = await apiFetch(`/workitems/${id}`);
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'İş öğesi bulunamadı'));
-    return res.json();
-  },
+  getById: (id) =>
+    apiRequest(`/workitems/${id}`, { fallbackError: 'İş öğesi bulunamadı' }),
 
-  async create(workItemData) {
-    const res = await apiFetch('/workitems', {
+  create: (workItemData) =>
+    apiRequest('/workitems', { method: 'POST', body: workItemData, fallbackError: 'İş öğesi oluşturulamadı' }),
+
+  update: (id, updateData) =>
+    apiRequest(`/workitems/${id}`, { method: 'PUT', body: updateData, fallbackError: 'İş öğesi güncellenemedi' }),
+
+  getComments: (id) =>
+    apiRequest(`/workitems/${id}/comments`, { fallbackError: 'Yorumlar yüklenemedi' }),
+
+  addComment: (id, { content }) =>
+    apiRequest(`/workitems/${id}/comments`, {
       method: 'POST',
-      body: JSON.stringify(workItemData),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'İş öğesi oluşturulamadı'));
-    return res.json();
-  },
+      body: { content },
+      fallbackError: 'Yorum eklenemedi',
+    }),
 
-  async update(id, updateData) {
-    const res = await apiFetch(`/workitems/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(updateData),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'İş öğesi güncellenemedi'));
-    return res.json();
-  },
-
-  async getComments(id) {
-    const res = await apiFetch(`/workitems/${id}/comments`);
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Yorumlar yüklenemedi'));
-    return res.json();
-  },
-
-  async addComment(id, { content }) {
-    const res = await apiFetch(`/workitems/${id}/comments`, {
-      method: 'POST',
-      body: JSON.stringify({ content }),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Yorum eklenemedi'));
-    return res.json();
-  },
-
-  async getActivities(id) {
-    const res = await apiFetch(`/workitems/${id}/activities`);
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Aktivite geçmişi yüklenemedi'));
-    return res.json();
-  },
+  getActivities: (id) =>
+    apiRequest(`/workitems/${id}/activities`, { fallbackError: 'Aktivite geçmişi yüklenemedi' }),
 };
 
 export const dependenciesApi = {
-  async getByTeamId(teamId) {
-    const res = await apiFetch(`/teams/${teamId}/dependencies`);
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Bağımlılıklar yüklenemedi'));
-    return res.json();
-  },
+  getByTeamId: (teamId) =>
+    apiRequest(`/teams/${teamId}/dependencies`, { fallbackError: 'Bağımlılıklar yüklenemedi' }),
 
-  async createForWorkItem(workItemId, payload) {
-    const res = await apiFetch(`/workitems/${workItemId}/dependencies`, {
+  createForWorkItem: (workItemId, payload) =>
+    apiRequest(`/workitems/${workItemId}/dependencies`, {
       method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Bağımlılık oluşturulamadı'));
-    return res.json();
-  },
+      body: payload,
+      fallbackError: 'Bağımlılık oluşturulamadı',
+    }),
 
-  async updateStatus(dependencyId, status) {
-    const res = await apiFetch(`/dependencies/${dependencyId}/status`, {
+  updateStatus: (dependencyId, status) =>
+    apiRequest(`/dependencies/${dependencyId}/status`, {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
-    });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Bağımlılık durumu güncellenemedi'));
-    return res.json();
-  },
+      body: { status },
+      fallbackError: 'Bağımlılık durumu güncellenemedi',
+    }),
 };
 
 export const notificationsApi = {
-  async getAll() {
-    const res = await apiFetch('/notifications');
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Bildirimler yüklenemedi'));
-    return res.json();
+  getAll: () => apiRequest('/notifications', { fallbackError: 'Bildirimler yüklenemedi' }),
+
+  markRead: (id) =>
+    apiRequest(`/notifications/${id}/read`, {
+      method: 'PATCH',
+      fallbackError: 'Bildirim okundu olarak işaretlenemedi',
+    }),
+
+  markAllRead: () =>
+    apiRequest('/notifications/read-all', {
+      method: 'PATCH',
+      fallbackError: 'Bildirimler okundu olarak işaretlenemedi',
+    }),
+};
+
+export const messagesApi = {
+  getUnreadCount: () =>
+    apiRequest('/messages/unread-count', { fallbackError: 'Okunmamış mesaj sayısı alınamadı' }),
+
+  getThreads: (folder = 'inbox', search = '', pageSize = 50) => {
+    const params = new URLSearchParams();
+    params.set('folder', folder || 'inbox');
+    if (search && search.trim()) params.set('search', search.trim());
+    params.set('pageSize', String(Math.max(1, Math.min(50, Number(pageSize) || 50))));
+    return apiRequest(`/messages/threads?${params.toString()}`, {
+      fallbackError: 'Mesaj konuları yüklenemedi',
+    });
   },
 
-  async markRead(id) {
-    const res = await apiFetch(`/notifications/${id}/read`, { method: 'PATCH' });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Bildirim okundu olarak işaretlenemedi'));
-    return res.json();
-  },
+  getThread: (threadId) =>
+    apiRequest(`/messages/threads/${threadId}`, { fallbackError: 'Mesaj konusu açılamadı' }),
 
-  async markAllRead() {
-    const res = await apiFetch('/notifications/read-all', { method: 'PATCH' });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Bildirimler okundu olarak işaretlenemedi'));
-    return res.json();
+  createThread: (payload) =>
+    apiRequest('/messages/threads', {
+      method: 'POST',
+      body: payload,
+      fallbackError: 'Yeni mesaj gönderilemedi',
+    }),
+
+  reply: (threadId, payload) =>
+    apiRequest(`/messages/threads/${threadId}/reply`, {
+      method: 'POST',
+      body: payload,
+      fallbackError: 'Yanıt gönderilemedi',
+    }),
+
+  markRead: (threadId) =>
+    apiRequest(`/messages/threads/${threadId}/read`, {
+      method: 'PATCH',
+      fallbackError: 'Konu okundu olarak işaretlenemedi',
+    }),
+
+  autocomplete: (type = 'user', q = '') => {
+    const params = new URLSearchParams({ type, q: q || '' });
+    return apiRequest(`/messages/autocomplete?${params.toString()}`, {
+      fallbackError: 'Öneriler alınamadı',
+    });
   },
 };

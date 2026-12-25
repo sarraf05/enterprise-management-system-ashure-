@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { IconClose, IconAlert, IconCheck, IconBug } from './Icons';
-import { PRIORITY_OPTIONS } from '../utils/hierarchy';
+import { IconAlert, IconCheck, IconBug } from './Icons';
+import { PRIORITY_OPTIONS, getDisplayCode } from '../utils/hierarchy';
 import { useAuth } from '../context/AuthContext';
+import WideModal from './WideModal';
+import DependencyLinesEditor, { validateDependencyRows } from './DependencyLinesEditor';
 import './CreateWorkItemModal.css';
 
 export default function CreateWorkItemModal({
@@ -9,14 +11,15 @@ export default function CreateWorkItemModal({
   teamId,
   sprints,
   allWorkItems,
+  teamsDirectory = [],
   defaultParent,
   defaultType,
   defaultSprintId,
   onClose,
   onCreate,
 }) {
-  const { canCreateWorkItemType, hasPermission } = useAuth();
-  const canManageDeps = hasPermission('canManageDependencies');
+  const { isPatron, isLeader, canCreateWorkItemType, hasPermission } = useAuth();
+  const canManageDeps = isPatron || isLeader || hasPermission('canManageDependencies');
   const [type, setType] = useState('Task');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -25,6 +28,7 @@ export default function CreateWorkItemModal({
   const [storyPoints, setStoryPoints] = useState('');
   const [estimatedHours, setEstimatedHours] = useState('');
   const [externalDependency, setExternalDependency] = useState('');
+  const [dependencyRows, setDependencyRows] = useState([]);
   const [acceptanceCriteria, setAcceptanceCriteria] = useState('');
   const [priority, setPriority] = useState('Medium');
   const [status, setStatus] = useState('New');
@@ -64,14 +68,13 @@ export default function CreateWorkItemModal({
       setStoryPoints('');
       setEstimatedHours('');
       setExternalDependency('');
+      setDependencyRows([]);
       setAcceptanceCriteria('');
       setPriority('Medium');
       setStatus('New');
       setError('');
     }
   }, [isOpen, defaultParent, defaultType, defaultSprintId, sprints]);
-
-  if (!isOpen) return null;
 
   const getEligibleParents = () => {
     if (type === 'Feature') return allWorkItems.filter((w) => w.type === 'Epic');
@@ -102,6 +105,19 @@ export default function CreateWorkItemModal({
       return;
     }
 
+    let dependenciesPayload = [];
+    if (type === 'UserStory' && canManageDeps && dependencyRows.length > 0) {
+      const validation = validateDependencyRows(dependencyRows);
+      if (!validation.valid) {
+        setError(validation.error);
+        return;
+      }
+      dependenciesPayload = validation.payload.map((d) => ({
+        targetTeamId: d.targetTeamId,
+        description: d.description,
+      }));
+    }
+
     setIsSubmitting(true);
     setError('');
 
@@ -119,6 +135,7 @@ export default function CreateWorkItemModal({
         acceptanceCriteria: type === 'Task' ? acceptanceCriteria.trim() : null,
         priority,
         status,
+        ...(dependenciesPayload.length > 0 ? { dependencies: dependenciesPayload } : {}),
       });
       onClose();
     } catch (err) {
@@ -129,26 +146,46 @@ export default function CreateWorkItemModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content modal-workitem" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div className="modal-title-wrap">
-            <span className={`type-badge type-badge--${type.toLowerCase()}`}>
-              {type === 'Bug' && <IconBug width={12} height={12} />}
-              <span>{type}</span>
-            </span>
-            <h2 className="modal-title">
-              {defaultParent ? `Alt Öğe Ekle (#${defaultParent.id} altına)` : 'Yeni İş Öğesi Ekle'}
-            </h2>
-          </div>
-          <button type="button" className="modal-close-btn" onClick={onClose} title="Kapat">
-            <IconClose width={18} height={18} />
+    <WideModal
+      isOpen={isOpen}
+      title={
+        defaultParent
+          ? `Alt Öğe Ekle (${getDisplayCode(defaultParent)} altına)`
+          : 'Yeni İş Öğesi Ekle'
+      }
+      subtitle="Hiyerarşik tür, öncelik, planlama detayları ve isteğe bağlı dış birim bağımlılıklarını belirleyiniz."
+      icon={
+        <span className={`type-badge type-badge--${type.toLowerCase()}`}>
+          {type === 'Bug' && <IconBug width={12} height={12} />}
+          <span>{type}</span>
+        </span>
+      }
+      error={error}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn-cancel"
+            onClick={onClose}
+            disabled={isSubmitting}
+          >
+            Vazgeç
           </button>
-        </div>
-
-        {error && <div className="modal-error">{error}</div>}
-
-        <form onSubmit={handleSubmit} className="modal-form">
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? 'Ekleniyor...' : 'Öğeyi Oluştur'}
+          </button>
+        </>
+      }
+    >
+      <div className="wide-modal-grid">
+        {/* Sol Sütun: Temel Bilgiler */}
+        <div className="wide-modal-col">
           <div className="form-row-two">
             <div className="form-group">
               <label htmlFor="wi-type">İş Öğesi Türü <span className="required">*</span></label>
@@ -158,6 +195,7 @@ export default function CreateWorkItemModal({
                 onChange={(e) => {
                   setType(e.target.value);
                   setParentId('');
+                  if (e.target.value !== 'UserStory') setDependencyRows([]);
                 }}
               >
                 {canCreateWorkItemType('Epic') && (
@@ -210,7 +248,7 @@ export default function CreateWorkItemModal({
                 <option value="">{type === 'Bug' ? '(Bağımsız Bug - Üst Öğe Yok)' : '(Üst Öğe Seçin)'}</option>
                 {eligibleParents.map((p) => (
                   <option key={p.id} value={p.id}>
-                    #{p.id} - [{p.type}] {p.title}
+                    {getDisplayCode(p)} · {p.title}
                   </option>
                 ))}
               </select>
@@ -231,114 +269,114 @@ export default function CreateWorkItemModal({
           </div>
 
           <div className="form-group">
-            <label htmlFor="wi-sprint">Sprint Ataması</label>
-            <select
-              id="wi-sprint"
-              value={sprintId}
-              onChange={(e) => setSprintId(e.target.value)}
-            >
-              <option value="">(Backlog - Henüz Sprint&apos;e Atanmadı)</option>
-              {sprints.map((s) => (
-                <option key={s.id} value={s.id} disabled={Boolean(s.isClosed)}>
-                  {s.name} {s.isClosed ? '(Kapalı - Arşiv)' : s.isActive ? '(Aktif)' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {type === 'UserStory' && (
-            <div className="form-row-two">
-              <div className="form-group">
-                <label htmlFor="wi-sp">Story Points</label>
-                <input
-                  id="wi-sp"
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="Örn: 5"
-                  value={storyPoints}
-                  onChange={(e) => setStoryPoints(e.target.value)}
-                />
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="wi-hours">Tahmini Saat</label>
-                <input
-                  id="wi-hours"
-                  type="number"
-                  min="0"
-                  step="0.5"
-                  placeholder="Örn: 8"
-                  value={estimatedHours}
-                  onChange={(e) => setEstimatedHours(e.target.value)}
-                />
-              </div>
-            </div>
-          )}
-
-          {type === 'UserStory' && (
-            <div className="form-group dependency-field">
-              <label htmlFor="wi-dependency" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <IconAlert width={15} height={15} />
-                <span>Dışa Bağımlılık (External Dependency){!canManageDeps ? ' (Salt-Okunur)' : ''}</span>
-              </label>
-              <input
-                id="wi-dependency"
-                type="text"
-                disabled={!canManageDeps}
-                placeholder={canManageDeps ? 'Örn: İyzico API anahtarları veya Muhasebe servis sözleşmesi bekleniyor...' : 'Bağımlılık düzenleme yetkiniz yok'}
-                value={externalDependency}
-                onChange={(e) => setExternalDependency(e.target.value)}
-              />
-            </div>
-          )}
-
-          {type === 'Task' && (
-            <div className="form-group criteria-field">
-              <label htmlFor="wi-criteria" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <IconCheck width={15} height={15} />
-                <span>Kabul Kriterleri (Acceptance Criteria)</span>
-              </label>
-              <input
-                id="wi-criteria"
-                type="text"
-                placeholder="Örn: Timeout 5 sn olmalı, geçersiz imzada hata dönmeli..."
-                value={acceptanceCriteria}
-                onChange={(e) => setAcceptanceCriteria(e.target.value)}
-              />
-            </div>
-          )}
-
-          <div className="form-group">
             <label htmlFor="wi-desc">Açıklama</label>
             <textarea
               id="wi-desc"
-              rows="3"
+              rows="4"
               placeholder="Detaylar, teknik notlar veya kullanıcı isterleri..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
           </div>
+        </div>
 
-          <div className="modal-footer">
-            <button
-              type="button"
-              className="btn-cancel"
-              onClick={onClose}
-              disabled={isSubmitting}
-            >
-              Vazgeç
-            </button>
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={isSubmitting}
-            >
-              {isSubmitting ? 'Ekleniyor...' : 'Öğeyi Oluştur'}
-            </button>
+        {/* Sağ Sütun: Planlama, Puanlama ve Bağımlılıklar */}
+        <div className="wide-modal-col">
+          <div className="wide-modal-section-card">
+            <h3 className="wide-modal-section-title">Planlama &amp; Tahminleme</h3>
+            <div className="form-group">
+              <label htmlFor="wi-sprint">Sprint Ataması</label>
+              <select
+                id="wi-sprint"
+                value={sprintId}
+                onChange={(e) => setSprintId(e.target.value)}
+              >
+                <option value="">(Backlog - Henüz Sprint&apos;e Atanmadı)</option>
+                {sprints.map((s) => (
+                  <option key={s.id} value={s.id} disabled={Boolean(s.isClosed)}>
+                    {s.name} {s.isClosed ? '(Kapalı - Arşiv)' : s.isActive ? '(Aktif)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {type === 'UserStory' && (
+              <div className="form-row-two">
+                <div className="form-group">
+                  <label htmlFor="wi-sp">Story Points</label>
+                  <input
+                    id="wi-sp"
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder="Örn: 5"
+                    value={storyPoints}
+                    onChange={(e) => setStoryPoints(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="wi-hours">Tahmini Saat</label>
+                  <input
+                    id="wi-hours"
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    placeholder="Örn: 8"
+                    value={estimatedHours}
+                    onChange={(e) => setEstimatedHours(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+
+            {type === 'Task' && (
+              <div className="form-group criteria-field">
+                <label htmlFor="wi-criteria" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <IconCheck width={15} height={15} />
+                  <span>Kabul Kriterleri (Acceptance Criteria)</span>
+                </label>
+                <textarea
+                  id="wi-criteria"
+                  rows="3"
+                  placeholder="Örn: Timeout 5 sn olmalı, geçersiz imzada hata dönmeli..."
+                  value={acceptanceCriteria}
+                  onChange={(e) => setAcceptanceCriteria(e.target.value)}
+                />
+              </div>
+            )}
+
+            {type === 'UserStory' && (
+              <div className="form-group dependency-field">
+                <label htmlFor="wi-dependency" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <IconAlert width={15} height={15} />
+                  <span>Harici Bağımlılık Notu{!canManageDeps ? ' (Salt-Okunur)' : ''}</span>
+                </label>
+                <input
+                  id="wi-dependency"
+                  type="text"
+                  disabled={!canManageDeps}
+                  placeholder={canManageDeps ? 'Örn: Üçüncü taraf API anahtarları veya servis sözleşmesi...' : 'Bağımlılık düzenleme yetkiniz yok'}
+                  value={externalDependency}
+                  onChange={(e) => setExternalDependency(e.target.value)}
+                />
+              </div>
+            )}
           </div>
-        </form>
+
+          {type === 'UserStory' && canManageDeps && (
+            <DependencyLinesEditor
+              rows={dependencyRows}
+              onChange={setDependencyRows}
+              teamsDirectory={teamsDirectory}
+              currentTeamId={teamId}
+              disabled={isSubmitting}
+              title="Dış Birim Bağımlılığı Ekle"
+              hint="Bu kullanıcı hikayesi oluşturulurken ilişkili diğer birimlere resmi bağımlılık talebi oluşturulur."
+            />
+          )}
+        </div>
       </div>
-    </div>
+    </WideModal>
   );
 }

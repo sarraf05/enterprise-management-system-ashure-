@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { IconClose } from './Icons';
+import WideModal from './WideModal';
 import './TeamModal.css';
 
 const PRESET_COLORS = [
@@ -31,8 +31,6 @@ export default function TeamModal({ isOpen, mode, team, onClose, onSave }) {
     setError('');
   }, [team, mode, isOpen]);
 
-  if (!isOpen) return null;
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!name.trim()) {
@@ -58,24 +56,36 @@ export default function TeamModal({ isOpen, mode, team, onClose, onSave }) {
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        {/* Modal Başlık */}
-        <div className="modal-header">
-          <div className="modal-title-wrap">
-            <span className="modal-color-preview" style={{ backgroundColor: iconColor }} />
-            <h2 className="modal-title">
-              {mode === 'edit' ? 'Ekibi Düzenle' : 'Yeni Ekip Oluştur'}
-            </h2>
-          </div>
-          <button type="button" className="modal-close-btn" onClick={onClose} title="Kapat">
-            <IconClose width={18} height={18} />
+    <WideModal
+      isOpen={isOpen}
+      title={mode === 'edit' ? 'Ekibi Düzenle' : 'Yeni Ekip Oluştur'}
+      subtitle="Ekip kimliği, sorumluluk alanı ve görsel ayrım rengini belirleyiniz."
+      icon={<span className="modal-color-preview" style={{ backgroundColor: iconColor }} />}
+      error={error}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn-cancel"
+            onClick={onClose}
+            disabled={isSubmitting}
+          >
+            Vazgeç
           </button>
-        </div>
-
-        {error && <div className="modal-error">{error}</div>}
-
-        <form onSubmit={handleSubmit} className="modal-form">
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? 'Kaydediliyor...' : mode === 'edit' ? 'Değişiklikleri Kaydet' : 'Ekibi Oluştur'}
+          </button>
+        </>
+      }
+    >
+      <div className="wide-modal-grid">
+        <div className="wide-modal-col">
           <div className="form-group">
             <label htmlFor="team-name">Ekip Adı <span className="required">*</span></label>
             <input
@@ -93,48 +103,39 @@ export default function TeamModal({ isOpen, mode, team, onClose, onSave }) {
             <label htmlFor="team-desc">Ekip Görevi ve Açıklaması</label>
             <textarea
               id="team-desc"
-              rows="3"
+              rows="4"
               placeholder="Bu ekibin ana sorumluluklarını ve odak alanını belirtin..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
           </div>
+        </div>
 
-          <div className="form-group">
-            <label>Ekip Rengi (Görsel Ayrım)</label>
-            <div className="color-palette">
-              {PRESET_COLORS.map((col) => (
-                <button
-                  type="button"
-                  key={col.value}
-                  className={`color-swatch ${iconColor === col.value ? 'selected' : ''}`}
-                  style={{ backgroundColor: col.value }}
-                  onClick={() => setIconColor(col.value)}
-                  title={col.name}
-                />
-              ))}
+        <div className="wide-modal-col">
+          <div className="wide-modal-section-card">
+            <h3 className="wide-modal-section-title">Görsel Kimlik</h3>
+            <div className="form-group">
+              <label>Ekip Rengi (Görsel Ayrım)</label>
+              <div className="color-palette">
+                {PRESET_COLORS.map((col) => (
+                  <button
+                    type="button"
+                    key={col.value}
+                    className={`color-swatch ${iconColor === col.value ? 'selected' : ''}`}
+                    style={{ backgroundColor: col.value }}
+                    onClick={() => setIconColor(col.value)}
+                    title={col.name}
+                    aria-label={col.name}
+                  />
+                ))}
+              </div>
             </div>
+            <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748B', lineHeight: 1.45 }}>
+              Seçilen renk; ekip kartlarında, bağımlılık akışlarında ve bildirim etiketlerinde biriminizi ayırt etmek için kullanılır.
+            </p>
           </div>
-
-          <div className="modal-footer">
-            <button
-              type="button"
-              className="btn-cancel"
-              onClick={onClose}
-              disabled={isSubmitting}
-            >
-              Vazgeç
-            </button>
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={isSubmitting}
-            >
-              {isSubmitting ? 'Kaydediliyor...' : mode === 'edit' ? 'Değişiklikleri Kaydet' : 'Ekibi Oluştur'}
-            </button>
-          </div>
-        </form>
+        </div>
       </div>
-    </div>
+    </WideModal>
   );
 }

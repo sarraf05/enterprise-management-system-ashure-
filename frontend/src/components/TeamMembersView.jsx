@@ -1,14 +1,32 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, Suspense, lazy } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { teamsApi, usersApi } from '../services/api';
+import { getDisplayCode } from '../utils/hierarchy';
+import WideModal from './WideModal';
+import { SkeletonSection } from './Skeleton';
+import {
+  MiniProgressRing,
+  MemberPointsBarChart,
+  StatusDonutChart,
+  ProgressTrendChart,
+} from './TransparencyCharts';
 import {
   IconUsers,
+  IconBuilding,
   IconCheck,
   IconAlert,
   IconLock,
   IconUserStory,
-  IconClose,
   IconClock,
+  IconSearch,
+  IconCalendar,
+  IconArrowRight,
+  IconClose,
+  IconEye,
 } from './Icons';
 import './TeamMembersView.css';
+
+const OrgTransparencyView = lazy(() => import('./OrgTransparencyView'));
 
 const ROLE_LABELS = {
   Patron: 'Patron',
@@ -16,10 +34,20 @@ const ROLE_LABELS = {
   Member: 'Ekip Üyesi',
 };
 
+const RANGE_OPTIONS = [
+  { key: 'sprint', label: 'Aktif Sprint' },
+  { key: '7d', label: 'Son 7 Gün' },
+  { key: '14d', label: 'Son 14 Gün' },
+];
+
+const STATUS_FILTERS = ['Tümü', 'Tamamlandı', 'Hedefte', 'Dikkat', 'Atanmış İş Yok'];
+
 const STATUS_BADGE_MAP = {
+  Tamamlandı: { cls: 'on-target', Icon: IconCheck },
   Hedefte: { cls: 'on-target', Icon: IconCheck },
-  'Limit Altında': { cls: 'below-limit', Icon: IconClock },
-  'Uyarı': { cls: 'warning', Icon: IconAlert },
+  İlerliyor: { cls: 'below-limit', Icon: IconClock },
+  Dikkat: { cls: 'danger', Icon: IconAlert },
+  'Atanmış İş Yok': { cls: 'no-work', Icon: IconUsers },
 };
 
 function getInitials(fullName, username) {
@@ -32,198 +60,693 @@ function getInitials(fullName, username) {
 }
 
 export default function TeamMembersView({
-  members = [],
-  loading = false,
-  error = null,
+  teamId,
+  teamName,
+  members: initialMembers = [],
+  loading: parentLoading = false,
+  error: parentError = null,
+  readOnly = false,
+  initialRange = 'sprint',
   onSelectWorkItem,
+  onPreviewWorkItem,
+  onPreviewStoryObject,
+  onGoToDependencies,
   onRetry,
 }) {
-  const [selectedMemberId, setSelectedMemberId] = useState(null);
+  const { isPatron, isLeader, user: currentUser } = useAuth();
+  const [scope, setScope] = useState('team'); // 'team' | 'org'
+  const [range, setRange] = useState(initialRange || 'sprint');
+  const [summary, setSummary] = useState(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState(null);
 
-  const safeMembers = useMemo(() => (Array.isArray(members) ? members : []), [members]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('Tümü');
+  const [storyStatusFilter, setStoryStatusFilter] = useState(null);
+
+  const [selectedMemberId, setSelectedMemberId] = useState(null);
+  const [limitDraft, setLimitDraft] = useState('');
+  const [limitSaving, setLimitSaving] = useState(false);
+  const [limitFeedback, setLimitFeedback] = useState('');
+  const [limitError, setLimitError] = useState('');
+
+  const fetchSummary = useCallback(async (selectedRange = range) => {
+    if (!teamId) return;
+    setSummaryLoading(true);
+    setSummaryError(null);
+    try {
+      const data = await teamsApi.getTransparencySummary(teamId, selectedRange);
+      setSummary(data);
+    } catch (err) {
+      setSummaryError(err?.message || 'Ekip şeffaflık özeti yüklenemedi.');
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, [teamId, range]);
+
+  useEffect(() => {
+    setRange(initialRange || 'sprint');
+  }, [initialRange, teamId]);
+
+  useEffect(() => {
+    if (scope === 'team') {
+      fetchSummary(range);
+    }
+  }, [fetchSummary, range, scope]);
+
+  const effectiveMembers = useMemo(() => {
+    if (Array.isArray(summary?.members)) return summary.members;
+    return Array.isArray(initialMembers) ? initialMembers : [];
+  }, [summary?.members, initialMembers]);
+
+  const kpis = useMemo(() => {
+    if (summary?.kpis) return summary.kpis;
+    const totalAssignedPoints = effectiveMembers.reduce((s, m) => s + Number(m?.assignedPoints ?? 0), 0);
+    const totalCompletedPoints = effectiveMembers.reduce((s, m) => s + Number(m?.completedPoints ?? 0), 0);
+    const overallCompletionRate =
+      totalAssignedPoints > 0
+        ? Math.min(100, Math.round((totalCompletedPoints / totalAssignedPoints) * 100))
+        : null;
+    return {
+      totalAssignedPoints,
+      totalCompletedPoints,
+      overallCompletionRate,
+      activeUserStoriesCount: effectiveMembers.reduce((s, m) => s + Number(m?.activeStories ?? m?.activeStoryCount ?? 0), 0),
+      testingStoriesCount: 0,
+      undoneStoriesCount: 0,
+      blockedStoriesCount: effectiveMembers.reduce((s, m) => s + Number(m?.blockedDependenciesCount ?? 0), 0),
+      onTrackMembersCount: effectiveMembers.filter((m) => ['Tamamlandı', 'Hedefte'].includes(m?.statusLabel || m?.dailyStatus)).length,
+      attentionMembersCount: effectiveMembers.filter((m) => (m?.statusLabel || m?.dailyStatus) === 'Dikkat').length,
+      noWorkMembersCount: effectiveMembers.filter((m) => Number(m?.assignedPoints ?? 0) === 0).length,
+      assignedMembersCount: effectiveMembers.filter((m) => Number(m?.assignedPoints ?? 0) > 0).length,
+      unassignedOpenStoriesCount: 0,
+    };
+  }, [summary?.kpis, effectiveMembers]);
+
+  const filteredMembers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return effectiveMembers.filter((m) => {
+      const label = m?.statusLabel || m?.dailyStatus || 'İlerliyor';
+      if (statusFilter !== 'Tümü' && label !== statusFilter) return false;
+      if (q) {
+        const name = String(m?.fullName || '').toLowerCase();
+        const uname = String(m?.username || '').toLowerCase();
+        if (!name.includes(q) && !uname.includes(q)) return false;
+      }
+      if (storyStatusFilter) {
+        const allMStories = [...(m?.openStories ?? []), ...(m?.recentStories ?? [])];
+        if (!allMStories.some((st) => st.status === storyStatusFilter)) return false;
+      }
+      return true;
+    });
+  }, [effectiveMembers, searchQuery, statusFilter, storyStatusFilter]);
+
   const selectedMember = useMemo(
-    () => safeMembers.find((m) => m.id === selectedMemberId) || null,
-    [safeMembers, selectedMemberId]
+    () => effectiveMembers.find((m) => (m.userId ?? m.id) === selectedMemberId) || null,
+    [effectiveMembers, selectedMemberId]
   );
 
-  const summaryStats = useMemo(() => {
-    return safeMembers.reduce(
-      (acc, m) => {
-        acc.activeStories += Number(m?.activeStoryCount ?? 0);
-        acc.completedStories += Number(m?.completedStoryCount ?? 0);
-        acc.activeSprintPoints += Number(m?.activeSprintPoints ?? 0);
-        if ((m?.dailyStatus || m?.dailyLimitStatus) === 'Uyarı') acc.warnings += 1;
-        return acc;
-      },
-      { activeStories: 0, completedStories: 0, activeSprintPoints: 0, warnings: 0 }
-    );
-  }, [safeMembers]);
+  useEffect(() => {
+    if (selectedMember) {
+      setLimitDraft(String(selectedMember.dailyLimit ?? 5));
+      setLimitFeedback('');
+      setLimitError('');
+    }
+  }, [selectedMember?.userId, selectedMember?.id, selectedMember?.dailyLimit]);
 
-  if (loading && safeMembers.length === 0) {
+  const effectiveReadOnly = Boolean(readOnly || summary?.isReadOnly);
+
+  const canEditMemberLimit = (member) => {
+    if (!member || effectiveReadOnly) return false;
+    if (isPatron) return true;
+    return isLeader && Number(currentUser?.teamId) === Number(member.teamId ?? teamId ?? currentUser?.teamId);
+  };
+
+  const handleSaveLimit = async () => {
+    if (!selectedMember) return;
+    const parsed = Number(limitDraft);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
+      setLimitError('Günlük SP limiti 1 ile 100 arasında bir tam sayı olmalıdır.');
+      return;
+    }
+    setLimitSaving(true);
+    setLimitError('');
+    setLimitFeedback('');
+    try {
+      await usersApi.updateDailyLimit(selectedMember.userId ?? selectedMember.id, parsed);
+      setLimitFeedback(`Günlük limit ${parsed} SP olarak güncellendi.`);
+      await fetchSummary(range);
+      if (onRetry) await onRetry();
+    } catch (err) {
+      setLimitError(err?.message || 'Günlük limit güncellenemedi.');
+    } finally {
+      setLimitSaving(false);
+    }
+  };
+
+  const handleStoryClick = (story) => {
+    setSelectedMemberId(null);
+    if (onPreviewStoryObject) {
+      onPreviewStoryObject(story);
+    } else if (onPreviewWorkItem) {
+      onPreviewWorkItem(story.id);
+    } else if (onSelectWorkItem && !effectiveReadOnly) {
+      onSelectWorkItem(story.id);
+    }
+  };
+
+  const isLoading = (summaryLoading || parentLoading) && !summary && effectiveMembers.length === 0;
+  const activeError = summaryError || parentError;
+
+  const teamTargetRatio =
+    kpis.assignedMembersCount > 0
+      ? Math.round((kpis.onTrackMembersCount / kpis.assignedMembersCount) * 100)
+      : null;
+
+  if (isLoading) {
     return (
-      <div className="tmv-state">
-        <div className="spinner" />
-        <p>Ekip üyeleri ve ilerleme özetleri yükleniyor...</p>
+      <div className="tmv-container" aria-busy="true">
+        <div className="tmv-skeleton-bar" />
+        <div className="tmv-kpi-grid">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="tmv-skeleton-card tmv-skeleton-kpi" />
+          ))}
+        </div>
+        <div className="tmv-charts-grid">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="tmv-skeleton-card tmv-skeleton-chart" />
+          ))}
+        </div>
       </div>
     );
   }
 
-  if (error && safeMembers.length === 0) {
+  if (activeError && !summary && effectiveMembers.length === 0) {
     return (
       <div className="tmv-state tmv-error">
         <IconAlert width={24} height={24} />
-        <p>{error}</p>
-        {onRetry && (
-          <button type="button" className="tmv-btn-retry" onClick={onRetry}>
-            Tekrar Dene
-          </button>
-        )}
+        <p>{activeError}</p>
+        <button
+          type="button"
+          className="tmv-btn-retry"
+          onClick={() => {
+            fetchSummary(range);
+            if (onRetry) onRetry();
+          }}
+        >
+          Tekrar Dene
+        </button>
       </div>
     );
   }
 
-  if (safeMembers.length === 0) {
+  if (!readOnly && scope === 'org') {
     return (
-      <div className="tmv-state">
-        <IconUsers width={36} height={36} />
-        <h3>Henüz Aktif Ekip Üyesi Yok</h3>
-        <p>Bu ekibe tanımlı aktif kullanıcı eklendiğinde günlük puan ve iş yükü şeffaflığı burada görünecektir.</p>
-      </div>
+      <Suspense fallback={<SkeletonSection rows={5} label="Şirket geneli ekip şeffaflığı yükleniyor..." />}>
+        <OrgTransparencyView
+          currentTeamId={teamId}
+          onSwitchToTeamView={() => setScope('team')}
+        />
+      </Suspense>
     );
   }
 
   return (
     <div className="tmv-container">
-      {/* Özet İstatistik Kartları */}
-      <div className="tmv-summary-row">
-        <div className="tmv-stat-card">
-          <span className="tmv-stat-label">Ekip Üyesi</span>
-          <span className="tmv-stat-value">{safeMembers.length}</span>
+      {/* 0. Görünüm Kapsam Anahtarı: Bu Ekip | Tüm Ekipler (Şirket) */}
+      {!readOnly && (
+        <div className="tmv-scope-bar">
+          <div className="tmv-scope-switch" role="tablist" aria-label="Şeffaflık kapsamı">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scope === 'team'}
+              className={`tmv-scope-btn ${scope === 'team' ? 'is-active' : ''}`}
+              onClick={() => setScope('team')}
+            >
+              <IconUsers width={14} height={14} />
+              <span>Bu Ekip</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scope === 'org'}
+              className={`tmv-scope-btn ${scope === 'org' ? 'is-active' : ''}`}
+              onClick={() => setScope('org')}
+            >
+              <IconBuilding width={14} height={14} />
+              <span>Tüm Ekipler (Şirket)</span>
+            </button>
+          </div>
+          {effectiveReadOnly && (
+            <span className="tmv-readonly-pill">
+              <IconEye width={13} height={13} />
+              <span>Salt-Okunur</span>
+            </span>
+          )}
         </div>
-        <div className="tmv-stat-card">
-          <span className="tmv-stat-label">Açık User Story</span>
-          <span className="tmv-stat-value">{summaryStats.activeStories}</span>
+      )}
+
+      {/* 1. Üst Kontrol Şeridi */}
+      <div className="tmv-control-bar">
+        <div className="tmv-control-left">
+          <div className="tmv-heading-row">
+            <h2 className="tmv-title">
+              Ekip Çalışma Şeffaflığı{teamName || summary?.teamName ? ` · ${teamName || summary.teamName}` : ''}
+            </h2>
+            {summary?.activeSprint ? (
+              <span className="tmv-sprint-chip">
+                <IconCalendar width={13} height={13} />
+                <span>Aktif Sprint: {summary.activeSprint.name}</span>
+              </span>
+            ) : (
+              <span className="tmv-sprint-chip is-empty">
+                <IconCalendar width={13} height={13} />
+                <span>Aktif sprint tanımlanmamış</span>
+              </span>
+            )}
+          </div>
+          <p className="tmv-subtitle">
+            Canlı puan, tamamlanma oranı, durum dağılımı ve üye bazlı iş yükü kontrol paneli
+          </p>
         </div>
-        <div className="tmv-stat-card">
-          <span className="tmv-stat-label">Tamamlanan Story</span>
-          <span className="tmv-stat-value tmv-stat-success">{summaryStats.completedStories}</span>
+
+        <div className="tmv-control-right">
+          <div className="tmv-range-switch" role="tablist" aria-label="Dönem filtresi">
+            {RANGE_OPTIONS.map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                role="tab"
+                aria-selected={range === opt.key}
+                className={`tmv-range-btn ${range === opt.key ? 'is-active' : ''}`}
+                onClick={() => setRange(opt.key)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="tmv-stat-card">
-          <span className="tmv-stat-label">Aktif Sprint Puanı</span>
-          <span className="tmv-stat-value tmv-stat-primary">{summaryStats.activeSprintPoints} SP</span>
+      </div>
+
+      {/* 2. 4'lü KPI Kart Şeridi */}
+      <div className="tmv-kpi-grid">
+        <div className="tmv-kpi-card">
+          <div className="tmv-kpi-top">
+            <span className="tmv-kpi-label">Sprint Tamamlanma Oranı</span>
+            <span className={`tmv-kpi-badge ${kpis.overallCompletionRate === 100 ? 'is-success' : 'is-primary'}`}>
+              {kpis.overallCompletionRate === null ? 'Boş' : kpis.overallCompletionRate === 100 ? 'Tamamlandı' : 'Aktif'}
+            </span>
+          </div>
+          <div className="tmv-kpi-value-row">
+            <strong className="tmv-kpi-value">
+              {kpis.overallCompletionRate === null ? '—' : `%${kpis.overallCompletionRate}`}
+            </strong>
+            <span className="tmv-kpi-meta">
+              {kpis.totalCompletedPoints} / {kpis.totalAssignedPoints} Puan
+            </span>
+          </div>
+          <div className="tmv-kpi-track">
+            <div
+              className={`tmv-kpi-fill ${kpis.overallCompletionRate === 100 ? 'is-success' : ''}`}
+              style={{ width: `${Math.min(100, kpis.overallCompletionRate ?? 0)}%` }}
+            />
+          </div>
         </div>
-        {summaryStats.warnings > 0 && (
-          <div className="tmv-stat-card tmv-stat-card--warn">
-            <span className="tmv-stat-label">3 Gün Limit Uyarısı</span>
-            <span className="tmv-stat-value tmv-stat-warn">{summaryStats.warnings}</span>
+
+        <div className="tmv-kpi-card">
+          <div className="tmv-kpi-top">
+            <span className="tmv-kpi-label">Aktif Kullanıcı Hikayeleri</span>
+            <span className="tmv-kpi-icon is-primary">
+              <IconUserStory width={15} height={15} />
+            </span>
+          </div>
+          <div className="tmv-kpi-value-row">
+            <strong className="tmv-kpi-value">{kpis.activeUserStoriesCount ?? 0}</strong>
+            <span className="tmv-kpi-meta">Açık Story</span>
+          </div>
+          <div className="tmv-kpi-foot">
+            Testing: <strong>{kpis.testingStoriesCount ?? 0}</strong> · Undone: <strong>{kpis.undoneStoriesCount ?? 0}</strong>
+            {(kpis.unassignedOpenStoriesCount ?? 0) > 0 && ` · Atanmamış: ${kpis.unassignedOpenStoriesCount}`}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className={`tmv-kpi-card tmv-kpi-card--btn ${(kpis.blockedStoriesCount ?? 0) > 0 ? 'is-warn' : ''}`}
+          onClick={() => {
+            if (!effectiveReadOnly && onGoToDependencies) onGoToDependencies();
+            else setStoryStatusFilter((prev) => (prev === 'Blocked' ? null : 'Blocked'));
+          }}
+        >
+          <div className="tmv-kpi-top">
+            <span className="tmv-kpi-label">Engelli / Bağımlılık Bekleyen</span>
+            <span className={`tmv-kpi-icon ${(kpis.blockedStoriesCount ?? 0) > 0 ? 'is-danger' : 'is-neutral'}`}>
+              <IconLock width={15} height={15} />
+            </span>
+          </div>
+          <div className="tmv-kpi-value-row">
+            <strong className={`tmv-kpi-value ${(kpis.blockedStoriesCount ?? 0) > 0 ? 'is-danger-text' : ''}`}>
+              {kpis.blockedStoriesCount ?? 0}
+            </strong>
+            <span className="tmv-kpi-meta">Hikaye</span>
+          </div>
+          <div className="tmv-kpi-foot tmv-kpi-link-hint">
+            <span>
+              {(kpis.blockedStoriesCount ?? 0) > 0
+                ? (!effectiveReadOnly && onGoToDependencies ? 'Bağımlılıklar sekmesine git' : 'Engelli hikayeleri filtrele')
+                : 'Aktif engel bulunmuyor'}
+            </span>
+            {!effectiveReadOnly && onGoToDependencies && <IconArrowRight width={13} height={13} />}
+          </div>
+        </button>
+
+        <div className="tmv-kpi-card">
+          <div className="tmv-kpi-top">
+            <span className="tmv-kpi-label">Ekip Hedefte Oranı</span>
+            <span className={`tmv-kpi-icon ${kpis.attentionMembersCount > 0 ? 'is-warn' : 'is-success'}`}>
+              <IconUsers width={15} height={15} />
+            </span>
+          </div>
+          <div className="tmv-kpi-value-row">
+            <strong className="tmv-kpi-value">
+              {kpis.assignedMembersCount > 0 ? `${kpis.onTrackMembersCount} / ${kpis.assignedMembersCount}` : '0 / 0'}
+            </strong>
+            <span className="tmv-kpi-meta">
+              {teamTargetRatio !== null ? `%${teamTargetRatio}` : 'Atanmış iş yok'}
+            </span>
+          </div>
+          <div className="tmv-kpi-foot">
+            Dikkat: <strong>{kpis.attentionMembersCount ?? 0}</strong> · Atanmamış üye: <strong>{kpis.noWorkMembersCount ?? 0}</strong>
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Grafik Satırı (Desktop 3 sütun, Tablet 2 -> 1 sütun) */}
+      <div className="tmv-charts-grid">
+        <section className="tmv-chart-card">
+          <div className="tmv-chart-header">
+            <div>
+              <h3 className="tmv-chart-title">Üye Bazlı Puan Karşılaştırması</h3>
+              <p className="tmv-chart-sub">Atanan vs tamamlanan puan (tıklayarak üye detayını açın)</p>
+            </div>
+          </div>
+          <MemberPointsBarChart
+            members={effectiveMembers}
+            onSelectMember={(uid) => setSelectedMemberId(uid)}
+          />
+        </section>
+
+        <section className="tmv-chart-card">
+          <div className="tmv-chart-header">
+            <div>
+              <h3 className="tmv-chart-title">İş Durum Dağılımı</h3>
+              <p className="tmv-chart-sub">
+                {storyStatusFilter ? `Filtre: ${storyStatusFilter}` : 'Kullanıcı hikayelerinin durum kırılımı'}
+              </p>
+            </div>
+            {storyStatusFilter && (
+              <button
+                type="button"
+                className="tmv-clear-chip"
+                onClick={() => setStoryStatusFilter(null)}
+              >
+                <IconClose width={12} height={12} />
+                <span>Temizle</span>
+              </button>
+            )}
+          </div>
+          <StatusDonutChart
+            statusBreakdown={summary?.statusBreakdown}
+            activeFilter={storyStatusFilter}
+            onSelectStatus={(st) => setStoryStatusFilter((prev) => (prev === st ? null : st))}
+          />
+        </section>
+
+        <section className="tmv-chart-card tmv-chart-card--trend">
+          <div className="tmv-chart-header">
+            <div>
+              <h3 className="tmv-chart-title">Tamamlanma Trendi</h3>
+              <p className="tmv-chart-sub">
+                {range === '14d' ? 'Son 14 iş günü' : 'Son 7 iş günü'} tamamlanan puan akışı
+              </p>
+            </div>
+          </div>
+          <ProgressTrendChart
+            data={summary?.progressTrend}
+            hasActivity={Boolean(summary?.hasTrendActivity)}
+          />
+        </section>
+      </div>
+
+      {/* 4. Üye Arama & Durum Filtresi + Üye Performans Kartları */}
+      <div className="tmv-members-section">
+        <div className="tmv-members-toolbar">
+          <div>
+            <h3 className="tmv-section-title">Üye Performans Kartları ({filteredMembers.length})</h3>
+            <p className="tmv-subtitle">
+              Detaylı aktif User Story listesini salt-okunur görüntülemek için bir üye kartına tıklayınız.
+            </p>
+          </div>
+
+          <div className="tmv-members-filters">
+            <div className="tmv-search-wrap">
+              <IconSearch width={14} height={14} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Üye ara..."
+                aria-label="Ekip üyesi ara"
+              />
+            </div>
+
+            <div className="tmv-status-filters" role="tablist" aria-label="Durum filtresi">
+              {STATUS_FILTERS.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`tmv-filter-btn ${statusFilter === st ? 'is-active' : ''}`}
+                  onClick={() => setStatusFilter(st)}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {effectiveMembers.length === 0 ? (
+          <div className="tmv-state">
+            <IconUsers width={36} height={36} />
+            <h3>Henüz Aktif Ekip Üyesi Bulunmuyor</h3>
+            <p>Bu ekibe kullanıcı tanımlandığında performans kartları ve grafik verileri burada görünecektir.</p>
+          </div>
+        ) : filteredMembers.length === 0 ? (
+          <div className="tmv-state">
+            <IconSearch width={30} height={30} />
+            <h3>Filtreye Uygun Üye Bulunamadı</h3>
+            <p>Arama metnini veya seçili durum filtresini temizleyerek tekrar deneyebilirsiniz.</p>
+            <button
+              type="button"
+              className="tmv-btn-retry"
+              onClick={() => {
+                setSearchQuery('');
+                setStatusFilter('Tümü');
+                setStoryStatusFilter(null);
+              }}
+            >
+              Filtreleri Temizle
+            </button>
+          </div>
+        ) : (
+          <div className="tmv-cards-grid">
+            {filteredMembers.map((member) => {
+              const memberId = member.userId ?? member.id;
+              const assignedPoints = Number(member?.assignedPoints ?? 0);
+              const completedPoints = Number(member?.completedPoints ?? 0);
+              const completionRate =
+                member?.completionRate !== undefined && member?.completionRate !== null
+                  ? Number(member.completionRate)
+                  : assignedPoints > 0
+                    ? Math.min(100, Math.round((completedPoints / assignedPoints) * 100))
+                    : null;
+              const effectiveLimit =
+                member?.effectiveLimit !== undefined && member?.effectiveLimit !== null
+                  ? Number(member.effectiveLimit)
+                  : member?.effectiveDailyLimit !== undefined
+                    ? Number(member.effectiveDailyLimit)
+                    : assignedPoints > 0
+                      ? Math.min(Number(member?.dailyLimit ?? 5), assignedPoints)
+                      : 0;
+              const statusLabel =
+                assignedPoints === 0
+                  ? 'Atanmış İş Yok'
+                  : member?.statusLabel || member?.dailyStatus || 'İlerliyor';
+              const statusMeta = STATUS_BADGE_MAP[statusLabel] || STATUS_BADGE_MAP.İlerliyor;
+              const StatusIcon = statusMeta.Icon;
+              const blockedCount = Number(member?.blockedDependenciesCount ?? 0);
+
+              return (
+                <button
+                  key={memberId}
+                  type="button"
+                  className={`tmv-member-card ${selectedMemberId === memberId ? 'is-selected' : ''}`}
+                  onClick={() => setSelectedMemberId(memberId)}
+                >
+                  <div className="tmv-member-card-top">
+                    <div className="tmv-member-cell">
+                      <div className="tmv-avatar">{getInitials(member.fullName, member.username)}</div>
+                      <div className="tmv-member-meta">
+                        <span className="tmv-member-name" title={member.fullName || member.username}>
+                          {member.fullName || member.username}
+                        </span>
+                        <span className={`tmv-role-badge role-${String(member.role || 'Member').toLowerCase()}`}>
+                          {ROLE_LABELS[member.role] || member.role}
+                        </span>
+                      </div>
+                    </div>
+
+                    <MiniProgressRing percent={completionRate} statusLabel={statusLabel} size={52} />
+                  </div>
+
+                  <div className="tmv-member-points-row">
+                    <div>
+                      <span className="tmv-points-label">Tamamlanan / Atanan</span>
+                      <strong className="tmv-points-val">
+                        {assignedPoints === 0 ? 'Atanmış İş Yok' : `${completedPoints} / ${assignedPoints} Puan`}
+                      </strong>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <span className="tmv-points-label">Bugün / Efektif Limit</span>
+                      <strong className="tmv-points-val tmv-points-muted">
+                        {Number(member?.completedTodayPoints ?? 0)} / {effectiveLimit} SP
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div className="tmv-member-counters">
+                    <span className="tmv-counter-chip">
+                      Açık: <strong>{Number(member?.activeStories ?? member?.activeStoryCount ?? 0)}</strong>
+                    </span>
+                    <span className="tmv-counter-chip is-done">
+                      Biten: <strong>{Number(member?.completedStories ?? member?.completedStoryCount ?? 0)}</strong>
+                    </span>
+                    <span className={`tmv-counter-chip ${blockedCount > 0 ? 'is-blocked' : ''}`}>
+                      Engelli: <strong>{blockedCount}</strong>
+                    </span>
+                  </div>
+
+                  <div className="tmv-member-card-foot">
+                    <span className={`tmv-status-badge ${statusMeta.cls}`}>
+                      <StatusIcon width={12} height={12} />
+                      <span>{statusLabel}</span>
+                    </span>
+                    <span className="tmv-view-hint">
+                      <span>Detay</span>
+                      <IconArrowRight width={12} height={12} />
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* Ana İçerik: Salt-Okunur Tablo + Seçili Üye Paneli */}
-      <div className={`tmv-layout ${selectedMember ? 'has-panel' : ''}`}>
-        <div className="tmv-table-card">
-          <div className="tmv-table-header">
-            <div>
-              <h2 className="tmv-title">Ekip Çalışma Şeffaflığı</h2>
-              <p className="tmv-subtitle">
-                Salt-okunur ekip özeti. Bir ekip üyesine tıklayarak üzerindeki açık User Story kayıtlarını görüntüleyebilirsiniz.
-              </p>
+      {/* Seçili Üye Salt-Okunur Önizleme Penceresi (WideModal) */}
+      <WideModal
+        isOpen={Boolean(selectedMember)}
+        title={selectedMember ? selectedMember.fullName || selectedMember.username : ''}
+        subtitle={
+          selectedMember
+            ? `${ROLE_LABELS[selectedMember.role] || selectedMember.role} · @${selectedMember.username} · Tanımlı Limit: ${
+                selectedMember.dailyLimit === null ||
+                selectedMember.dailyLimit === undefined ||
+                Number(selectedMember.dailyLimit) <= 0
+                  ? 'Limit Atanmadı'
+                  : `${Number(selectedMember.dailyLimit)} SP`
+              }`
+            : ''
+        }
+        icon={
+          selectedMember ? (
+            <div className="tmv-avatar tmv-avatar-lg">
+              {getInitials(selectedMember.fullName, selectedMember.username)}
             </div>
-          </div>
-
-          <div className="tmv-table-scroll">
-            <table className="tmv-table">
-              <thead>
-                <tr>
-                  <th>Üye</th>
-                  <th>Rol</th>
-                  <th>Aktif Story</th>
-                  <th>Tamamlanan</th>
-                  <th>Aktif Sprint Puanı</th>
-                  <th>Bugün / Limit</th>
-                  <th>Durum</th>
-                </tr>
-              </thead>
-              <tbody>
-                {safeMembers.map((member) => {
-                  const statusText = member?.dailyStatus || member?.dailyLimitStatus || 'Hedefte';
-                  const statusMeta = STATUS_BADGE_MAP[statusText] || STATUS_BADGE_MAP.Hedefte;
-                  const StatusIcon = statusMeta.Icon;
-                  const isSelected = selectedMemberId === member.id;
-                  return (
-                    <tr
-                      key={member.id}
-                      className={`tmv-row ${isSelected ? 'selected' : ''}`}
-                      onClick={() => setSelectedMemberId((prev) => (prev === member.id ? null : member.id))}
-                    >
-                      <td>
-                        <div className="tmv-member-cell">
-                          <div className="tmv-avatar">{getInitials(member.fullName, member.username)}</div>
-                          <div className="tmv-member-meta">
-                            <span className="tmv-member-name">{member.fullName || member.username}</span>
-                            <span className="tmv-member-username">@{member.username}</span>
-                          </div>
-                        </div>
-                      </td>
-                      <td>
-                        <span className={`tmv-role-badge role-${String(member.role || 'Member').toLowerCase()}`}>
-                          {ROLE_LABELS[member.role] || member.role}
-                        </span>
-                      </td>
-                      <td className="tmv-num">{Number(member?.activeStoryCount ?? 0)}</td>
-                      <td className="tmv-num tmv-num-done">{Number(member?.completedStoryCount ?? 0)}</td>
-                      <td className="tmv-num tmv-num-sp">{Number(member?.activeSprintPoints ?? 0)} SP</td>
-                      <td className="tmv-num">
-                        {Number(member?.completedTodayPoints ?? member?.todayCompletedPoints ?? 0)} / {Number(member?.dailyLimit ?? 5)} SP
-                      </td>
-                      <td>
-                        <span className={`tmv-status-badge ${statusMeta.cls}`}>
-                          <StatusIcon width={13} height={13} />
-                          <span>{statusText}</span>
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Kompakt Seçili Üye Açık User Story Paneli */}
+          ) : null
+        }
+        onClose={() => setSelectedMemberId(null)}
+        footer={
+          <button
+            type="button"
+            className="btn-cancel"
+            onClick={() => setSelectedMemberId(null)}
+          >
+            Kapat
+          </button>
+        }
+      >
         {selectedMember && (
-          <aside className="tmv-detail-panel" aria-label="Üyenin açık User Story listesi">
-            <div className="tmv-panel-header">
-              <div className="tmv-member-cell">
-                <div className="tmv-avatar tmv-avatar-lg">
-                  {getInitials(selectedMember.fullName, selectedMember.username)}
-                </div>
-                <div className="tmv-member-meta">
-                  <h3 className="tmv-panel-title">{selectedMember.fullName || selectedMember.username}</h3>
-                  <span className="tmv-panel-sub">
-                    {ROLE_LABELS[selectedMember.role] || selectedMember.role} · Günlük Limit: {Number(selectedMember?.dailyLimit ?? 5)} SP
+          <div className="wide-modal-grid">
+            <div className="wide-modal-col">
+              <div className="tmv-modal-stat-box">
+                <MiniProgressRing
+                  percent={selectedMember.completionRate ?? selectedMember.completionPercent ?? null}
+                  statusLabel={selectedMember.statusLabel || selectedMember.dailyStatus || 'İlerliyor'}
+                  size={68}
+                  strokeWidth={6}
+                />
+                <div className="tmv-modal-stat-details">
+                  <strong>
+                    {Number(selectedMember.assignedPoints ?? 0) === 0
+                      ? 'Atanmış İş Yok'
+                      : `${Number(selectedMember.completedPoints ?? 0)} / ${Number(selectedMember.assignedPoints ?? 0)} Puan`}
+                  </strong>
+                  <span>
+                    Bugün tamamlanan: {Number(selectedMember.completedTodayPoints ?? 0)} /{' '}
+                    {Number(selectedMember.effectiveLimit ?? selectedMember.effectiveDailyLimit ?? 0)} SP efektif limit
                   </span>
                 </div>
               </div>
-              <button
-                type="button"
-                className="tmv-panel-close"
-                onClick={() => setSelectedMemberId(null)}
-                aria-label="Paneli kapat"
-              >
-                <IconClose width={16} height={16} />
-              </button>
+
+              {canEditMemberLimit(selectedMember) && (
+                <div className="tmv-limit-editor">
+                  <label htmlFor="tmv-modal-limit-input" className="tmv-panel-section-title">
+                    Günlük SP Limiti Güncelle
+                  </label>
+                  <div className="tmv-limit-editor-row">
+                    <input
+                      id="tmv-modal-limit-input"
+                      type="number"
+                      min="1"
+                      max="100"
+                      step="1"
+                      value={limitDraft}
+                      onChange={(e) => setLimitDraft(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="tmv-limit-save-btn"
+                      disabled={limitSaving}
+                      onClick={handleSaveLimit}
+                    >
+                      {limitSaving ? 'Kaydediliyor...' : 'Kaydet'}
+                    </button>
+                  </div>
+                  {limitFeedback && <span className="tmv-limit-ok">{limitFeedback}</span>}
+                  {limitError && <span className="tmv-limit-err">{limitError}</span>}
+                </div>
+              )}
             </div>
 
-            <div className="tmv-panel-body">
+            <div className="wide-modal-col">
               <div className="tmv-panel-section-title">
-                Açık User Story Kayıtları ({(selectedMember.openStories ?? []).length})
+                Aktif User Story Kayıtları ({(selectedMember.openStories ?? []).length})
               </div>
-
               {(selectedMember.openStories ?? []).length === 0 ? (
                 <div className="tmv-panel-empty">
-                  Bu ekip üyesinin üzerinde atanmış açık User Story bulunmuyor.
+                  Bu ekip üyesinin üzerinde atanmış aktif User Story bulunmamaktadır.
                 </div>
               ) : (
                 <div className="tmv-story-list">
@@ -234,22 +757,29 @@ export default function TeamMembersView({
                         key={story.id}
                         type="button"
                         className="tmv-story-card"
-                        onClick={() => onSelectWorkItem && onSelectWorkItem(story.id)}
+                        onClick={() => handleStoryClick(story)}
                       >
                         <div className="tmv-story-top">
                           <span className="tmv-story-id">
                             <IconUserStory width={13} height={13} />
-                            <span>#{story.id}</span>
+                            <span>{getDisplayCode(story)}</span>
                           </span>
                           <span className="tmv-story-points">{Number(story?.storyPoints ?? 0)} SP</span>
                         </div>
                         <div className="tmv-story-title">{story.title}</div>
                         <div className="tmv-story-footer">
-                          <span className="tmv-story-status">{story.status}</span>
+                          <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                            <span className="tmv-story-status">{story.status}</span>
+                            {story.priority && (
+                              <span className={`priority-pill priority-pill--${String(story.priority).toLowerCase()}`}>
+                                {story.priority}
+                              </span>
+                            )}
+                          </div>
                           {hasLock && (
-                            <span className="tmv-story-lock" title="Çözülmemiş dış bağımlılık bekliyor">
+                            <span className="tmv-story-lock" title="Çözülmemiş dış bağımlılık bekleniyor">
                               <IconLock width={12} height={12} />
-                              <span>Dış Bağımlılık Bekliyor ({story.unresolvedDependencyCount})</span>
+                              <span>Dış Bağımlılık Bekleniyor ({story.unresolvedDependencyCount})</span>
                             </span>
                           )}
                         </div>
@@ -259,9 +789,9 @@ export default function TeamMembersView({
                 </div>
               )}
             </div>
-          </aside>
+          </div>
         )}
-      </div>
+      </WideModal>
     </div>
   );
 }

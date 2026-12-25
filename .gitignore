@@ -1,5 +1,32 @@
-# Node.js bağımlılıkları (İleride frontend ve backend için eklenecek)
+# Bağımlılıklar
 node_modules/
+frontend/node_modules/
+backend/node_modules/
 
-# Veritabanı şifreleri ve gizli ayarlar
+# Build çıktıları
+dist/
+frontend/dist/
+bin/
+obj/
+backend/bin/
+backend/obj/
+
+# Gizli ayarlar ve yerel ortam dosyaları
 .env
+.env.local
+.env.*.local
+*.pfx
+*.key
+
+# Yerel veritabanları
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Test / geçici dosyalar
+.playwright-cli/
+*.log
+.DS_Store
+Thumbs.db

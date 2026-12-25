@@ -57,6 +57,7 @@ public class SprintsController : ControllerBase
             return StatusCode(403, new { message = "Sprint oluşturma yetkiniz bulunmuyor." });
         }
 
+        await using var tx = await _context.Database.BeginTransactionAsync();
         var startDate = dto.StartDate ?? DateTime.UtcNow;
         var sprint = new Sprint
         {
@@ -72,6 +73,41 @@ public class SprintsController : ControllerBase
 
         _context.Sprints.Add(sprint);
         await _context.SaveChangesAsync();
+
+        if (dto.Dependencies != null && dto.Dependencies.Count > 0)
+        {
+            if (user.Role == "Member" && !AuthSecurityService.MapPermissions(user).CanManageDependencies)
+            {
+                return StatusCode(403, new { message = "Birimler arası bağımlılık ekleme yetkiniz bulunmamaktadır." });
+            }
+
+            foreach (var depDto in dto.Dependencies)
+            {
+                if (depDto.TargetTeamId == dto.TeamId)
+                    return BadRequest(new { message = "Bağımlılık aynı ekibe değil farklı bir birime tanımlanmalıdır." });
+                if (string.IsNullOrWhiteSpace(depDto.Description))
+                    return BadRequest(new { message = "Lütfen ihtiyaç açıklamasını giriniz." });
+
+                var targetExists = await _context.Teams.AnyAsync(t => t.Id == depDto.TargetTeamId && t.OrganizationId == user.OrganizationId);
+                if (!targetExists)
+                    return NotFound(new { message = "Seçilen hedef birim organizasyonunuzda bulunamadı." });
+
+                _context.WorkItemDependencies.Add(new WorkItemDependency
+                {
+                    OrganizationId = user.OrganizationId,
+                    SourceWorkItemId = depDto.SourceWorkItemId,
+                    SourceSprintId = sprint.Id,
+                    SourceTeamId = dto.TeamId,
+                    TargetTeamId = depDto.TargetTeamId,
+                    Description = depDto.Description.Trim(),
+                    Status = "Pending",
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+            await _context.SaveChangesAsync();
+        }
+
+        await tx.CommitAsync();
         return StatusCode(201, sprint);
     }
 

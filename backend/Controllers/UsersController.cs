@@ -63,7 +63,11 @@ public class UsersController : ControllerBase
         {
             if (role != "Member")
             {
-                return StatusCode(403, new { message = "Takım Lideri yalnızca kendi ekibine Member ekleyebilir." });
+                return StatusCode(403, new { message = "Takım Lideri yalnızca kendi ekibine Üye (Member) ekleyebilir; Yönetici/Lider rolü atayamaz." });
+            }
+            if (dto.TeamId.HasValue && dto.TeamId.Value != actor.TeamId)
+            {
+                return StatusCode(403, new { message = "Takım Lideri yalnızca kendi ekibine kullanıcı ekleyebilir." });
             }
             teamId = actor.TeamId;
         }
@@ -194,14 +198,33 @@ public class UsersController : ControllerBase
         return Ok(AuthSecurityService.MapUserResponse(target));
     }
 
+    [HttpPatch("users/{id:int}/daily-limit")]
+    public async Task<ActionResult<UserResponseDto>> UpdateDailyLimit(int id, [FromBody] UpdateDailyLimitDto dto)
+    {
+        if (!ModelState.IsValid) return BadRequest(ModelState);
+        var actor = await GetCurrentUserAsync();
+        if (actor == null) return Unauthorized();
+        if (actor.Role is not ("Patron" or "Leader")) return Forbid();
+
+        var target = await _context.Users.Include(u => u.Organization).Include(u => u.Team).Include(u => u.Permission)
+            .FirstOrDefaultAsync(u => u.Id == id && u.OrganizationId == actor.OrganizationId);
+        if (target == null) return NotFound(new { message = "Kullanıcı bulunamadı." });
+        if (actor.Role == "Leader" && (target.Role != "Member" || target.TeamId != actor.TeamId)) return Forbid();
+
+        target.DailyLimit = dto.DailyLimit;
+        await _context.SaveChangesAsync();
+        await AuthSecurityService.WriteAuditAsync(_context, actor.OrganizationId, actor.Id, target.TeamId, "DAILY_LIMIT_UPDATED", "User", id.ToString(), $"{target.Username} günlük puan limiti {dto.DailyLimit} SP olarak güncellendi.", HttpContext.Connection.RemoteIpAddress?.ToString());
+        return Ok(AuthSecurityService.MapUserResponse(target));
+    }
+
     [HttpGet("audit-logs")]
-    public async Task<ActionResult> GetAuditLogs([FromQuery] int limit = 100)
+    public async Task<ActionResult> GetAuditLogs([FromQuery] int limit = 50, CancellationToken ct = default)
     {
         var actor = await GetCurrentUserAsync();
         if (actor == null) return Unauthorized();
         if (actor.Role is not ("Patron" or "Leader")) return Forbid();
 
-        var clamped = Math.Clamp(limit, 1, 300);
+        var clamped = Math.Clamp(limit, 1, 50);
         var query = _context.AuditLogs
             .Include(a => a.User)
             .AsNoTracking()
@@ -230,7 +253,7 @@ public class UsersController : ControllerBase
                 a.IpAddress,
                 a.CreatedAt
             })
-            .ToListAsync();
+            .ToListAsync(ct);
 
         return Ok(logs);
     }

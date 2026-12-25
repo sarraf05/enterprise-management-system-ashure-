@@ -17,12 +17,41 @@ public class AuthSecurityService
     public const int AccessTokenMinutes = 15;
     public const int RefreshTokenDays = 7;
 
-    public AuthSecurityService(IConfiguration configuration)
+    private const int MinJwtSecretBytes = 32;
+    private static readonly HashSet<string> DisallowedSecrets = new(StringComparer.OrdinalIgnoreCase)
     {
-        var configured = configuration["JWT_SECRET"] ?? Environment.GetEnvironmentVariable("JWT_SECRET");
-        _jwtSecret = !string.IsNullOrWhiteSpace(configured) && configured.Length >= 16
-            ? configured
-            : Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
+        "changeme", "secret", "default", "your-secret-key", "supersecret", "ashure-secret", "development-secret"
+    };
+
+    public AuthSecurityService(IConfiguration configuration, IHostEnvironment? env = null)
+    {
+        var configured = (Environment.GetEnvironmentVariable("JWT_SECRET") ?? configuration["JWT_SECRET"] ?? string.Empty).Trim();
+        var isProduction = env != null && !env.IsDevelopment();
+
+        if (!string.IsNullOrEmpty(configured))
+        {
+            if (DisallowedSecrets.Contains(configured) || Encoding.UTF8.GetByteCount(configured) < MinJwtSecretBytes)
+            {
+                if (isProduction)
+                {
+                    throw new InvalidOperationException(
+                        $"JWT_SECRET en az {MinJwtSecretBytes} byte uzunluğunda ve tahmin edilemez bir değer olmalıdır.");
+                }
+            }
+            else
+            {
+                _jwtSecret = configured;
+                return;
+            }
+        }
+
+        if (isProduction)
+        {
+            throw new InvalidOperationException(
+                $"JWT_SECRET ortam değişkeni üretim ortamında zorunludur (en az {MinJwtSecretBytes} byte).");
+        }
+
+        _jwtSecret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
     }
 
     public SymmetricSecurityKey GetSigningKey() =>

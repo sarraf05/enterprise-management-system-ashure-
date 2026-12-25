@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { IconClose, IconLock, IconAlert } from './Icons';
+import { IconLock, IconAlert } from './Icons';
+import WideModal from './WideModal';
 import './TeamModal.css';
 import './CloseSprintModal.css';
 
@@ -26,7 +27,7 @@ export default function CloseSprintModal({
     }
   }, [isOpen, sprint?.id]);
 
-  if (!isOpen || !sprint) return null;
+  if (!sprint) return null;
 
   const incompletePoints = (incompleteItems || []).reduce(
     (sum, item) => sum + (Number(item.storyPoints) || 0),
@@ -54,23 +55,41 @@ export default function CloseSprintModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content close-sprint-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div className="modal-title-wrap">
-            <span className="close-sprint-icon-wrap">
-              <IconLock width={16} height={16} />
-            </span>
-            <h2 className="modal-title">Sprinti Kapat: {sprint.name}</h2>
-          </div>
-          <button type="button" className="modal-close-btn" onClick={onClose} title="Kapat">
-            <IconClose width={18} height={18} />
+    <WideModal
+      isOpen={isOpen}
+      title={`Sprinti Kapat: ${sprint.name}`}
+      subtitle="Kapanış özetini kontrol edin ve tamamlanmamış işlerin devredileceği hedefi belirleyin."
+      icon={
+        <span className="close-sprint-icon-wrap">
+          <IconLock width={16} height={16} />
+        </span>
+      }
+      error={error}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={onClose}
+            disabled={isSubmitting}
+          >
+            Vazgeç
           </button>
-        </div>
-
-        {error && <div className="modal-error">{error}</div>}
-
-        <form onSubmit={handleSubmit} className="modal-form">
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={isSubmitting}
+          >
+            <IconLock width={14} height={14} />
+            <span>{isSubmitting ? 'Kapatılıyor...' : 'Sprinti Kapat ve Arşivle'}</span>
+          </button>
+        </>
+      }
+    >
+      <div className="wide-modal-grid">
+        <div className="wide-modal-col">
           <div className="close-sprint-summary">
             <div className="summary-stat">
               <span className="summary-stat-label">Açık / Tamamlanmamış İş</span>
@@ -82,6 +101,15 @@ export default function CloseSprintModal({
             </div>
           </div>
 
+          <div className="wide-modal-section-card">
+            <h3 className="wide-modal-section-title">Arşiv Bilgilendirmesi</h3>
+            <p style={{ margin: 0, fontSize: '0.84rem', color: '#475569', lineHeight: 1.5 }}>
+              Kapatılan sprintler salt-okunur arşiv moduna alınır. Yetkili yöneticiler ihtiyaç halinde sprinti daha sonra yeniden açabilir.
+            </p>
+          </div>
+        </div>
+
+        <div className="wide-modal-col">
           {incompleteItems.length > 0 ? (
             <div className="rollover-options">
               <p className="rollover-hint">
@@ -152,27 +180,8 @@ export default function CloseSprintModal({
               Bu sprintteki tüm iş öğeleri tamamlanmış (Closed). Sprint salt-okunur arşiv moduna alınacaktır.
             </div>
           )}
-
-          <div className="modal-footer">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={onClose}
-              disabled={isSubmitting}
-            >
-              Vazgeç
-            </button>
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={isSubmitting}
-            >
-              <IconLock width={14} height={14} />
-              <span>{isSubmitting ? 'Kapatılıyor...' : 'Sprinti Kapat ve Arşivle'}</span>
-            </button>
-          </div>
-        </form>
+        </div>
       </div>
-    </div>
+    </WideModal>
   );
 }

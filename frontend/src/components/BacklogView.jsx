@@ -20,7 +20,8 @@ import {
 } from './Icons';
 import {
   getAncestorChain,
-  formatTypeShort,
+  getDisplayNumber,
+  getDisplayCode,
   getSprintPhase,
   PRIORITY_OPTIONS,
   getPriorityLabel,
@@ -298,7 +299,7 @@ export default function BacklogView({
           {/* Başlık, Bağlam Yolu ve Vurgu Rozetleri */}
           <div className="tree-title-stack">
             <div className="tree-title-group">
-              <span className="item-id">#{node.id}</span>
+              <span className="item-id">#{getDisplayNumber(node)}</span>
               <span className="item-title">{node.title}</span>
 
               {node.type === 'UserStory' && node.storyPoints !== null && node.storyPoints !== undefined && (
@@ -310,10 +311,10 @@ export default function BacklogView({
               {node.type === 'UserStory' && Number(node?.unresolvedDependencyCount ?? 0) > 0 && (
                 <span
                   className="dep-lock-pill"
-                  title={`Çözülmemiş ${node.unresolvedDependencyCount} dış bağımlılık bekliyor`}
+                  title={`Çözülmemiş ${node.unresolvedDependencyCount} dış bağımlılık bekleniyor`}
                 >
                   <IconLock width={11} height={11} />
-                  <span>Dış Bağımlılık Bekliyor ({node.unresolvedDependencyCount})</span>
+                  <span>Dış Bağımlılık Bekleniyor ({node.unresolvedDependencyCount})</span>
                 </span>
               )}
 
@@ -341,9 +342,9 @@ export default function BacklogView({
                       type="button"
                       className="tree-bc-btn"
                       onClick={() => (onPreviewItem ? onPreviewItem(anc) : onSelectItem(anc))}
-                      title={`${formatTypeShort(anc.type)} #${anc.id}: ${anc.title}`}
+                      title={`${getDisplayCode(anc)}: ${anc.title}`}
                     >
-                      {formatTypeShort(anc.type)} #{anc.id}
+                      {getDisplayCode(anc)}
                     </button>
                   </React.Fragment>
                 ))}
@@ -385,7 +386,7 @@ export default function BacklogView({
                   if (!canEditNodeStatus) return;
                   onUpdateStatus(node.id, e.target.value);
                 }}
-                aria-label={`#${node.id} durum seçici`}
+                aria-label={`${getDisplayCode(node)} durum seçici`}
                 title={
                   sprintInfo?.isClosed
                     ? 'Kapalı sprintteki öğe değiştirilemez'
@@ -486,7 +487,7 @@ export default function BacklogView({
             <input
               type="text"
               className="filter-search-input"
-              placeholder="#ID veya başlık içinde ara..."
+              placeholder="#1, Epic #1 veya başlık içinde ara..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />

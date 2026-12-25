@@ -1,0 +1,38 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      DATABASE_PROVIDER: ${DATABASE_PROVIDER:-Sqlite}
+      DATABASE_URL: ${DATABASE_URL:-Data Source=/app/database/azure_clone.db}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET ortam degiskeni zorunludur (min 32 byte)}
+      MESSAGE_ENCRYPTION_KEY: ${MESSAGE_ENCRYPTION_KEY:?MESSAGE_ENCRYPTION_KEY ortam degiskeni zorunludur (Base64 32 byte)}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS ortam degiskeni zorunludur}
+    volumes:
+      - ashure_db:/app/database
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:8080"
+
+volumes:
+  ashure_db:

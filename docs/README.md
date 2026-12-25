@@ -26,8 +26,7 @@ ASHURE/
 │   │   ├── Team.cs                  → Ekip Entity sınıfı
 │   │   ├── Sprint.cs                → Sprint Entity sınıfı
 │   │   └── WorkItem.cs              → Self-referencing (hiyerarşik) İş Öğesi Entity sınıfı
-│   ├── runner.js                    → Canlı SQLite REST API sunucusu (Port 5000)
-│   └── Ashure.Backend.csproj        → .NET 8 proje dosyası
+│   └── Ashure.Backend.csproj        → .NET 8 proje dosyası (Canlı Node.js birleşik sunucu kökte server.js)
 │
 ├── frontend/                 → React (Vite tabanlı modern SPA)
 │   ├── src/

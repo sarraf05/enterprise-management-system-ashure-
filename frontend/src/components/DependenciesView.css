@@ -410,4 +410,50 @@
   font-size: 0.74rem;
   color: #64748b;
   font-style: italic;
+  max-width: 460px;
+  text-align: right;
 }
+
+.dv-info-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 15px;
+  border-radius: 12px;
+  background: #eff6fc;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 0.83rem;
+  line-height: 1.45;
+  font-weight: 500;
+}
+
+.dv-info-banner svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #0078d4;
+}
+
+.dv-modal-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #eff6fc;
+  color: #0078d4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dv-counter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dv-counter-hint {
+  font-size: 0.74rem;
+  color: #64748b;
+}
+
