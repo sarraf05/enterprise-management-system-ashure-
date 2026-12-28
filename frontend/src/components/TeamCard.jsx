@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { IconEdit, IconChevronRight } from './Icons';
+import { IconEdit, IconChevronRight, IconUsers } from './Icons';
 import './TeamCard.css';
 
 export default function TeamCard({ team, onEdit, canEdit = false }) {
@@ -10,6 +10,8 @@ export default function TeamCard({ team, onEdit, canEdit = false }) {
   const name = team.name ?? team.Name;
   const description = team.description ?? team.Description;
   const iconColor = team.iconColor ?? team.IconColor ?? '#0078D4';
+  const leaderName = team.leaderName ?? team.LeaderName ?? null;
+  const memberCount = team.memberCount ?? team.MemberCount ?? null;
 
   const handleCardClick = () => {
     navigate(`/teams/${id}`);
@@ -55,7 +57,14 @@ export default function TeamCard({ team, onEdit, canEdit = false }) {
         </p>
 
         {/* Kart Alt Bilgisi */}
-        <div className="team-card-footer">
+        <div className="team-card-footer" style={{ justifyContent: 'space-between', gap: 10 }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, fontSize: '0.77rem', color: '#64748B', fontWeight: 600 }}>
+            <IconUsers width={13} height={13} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {leaderName ? `Lider: ${leaderName}` : 'Lider atanmadı'}
+              {memberCount !== null ? ` · ${memberCount} üye` : ''}
+            </span>
+          </div>
           <span className="team-card-action">
             <span>Çalışma Alanı</span>
             <IconChevronRight width={14} height={14} />

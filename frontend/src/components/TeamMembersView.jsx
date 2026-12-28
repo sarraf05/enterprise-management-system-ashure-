@@ -3,6 +3,8 @@ import { useAuth } from '../context/AuthContext';
 import { teamsApi, usersApi } from '../services/api';
 import { getDisplayCode } from '../utils/hierarchy';
 import WideModal from './WideModal';
+import UserManageModal from './UserManageModal';
+import { TagBadges } from './TagSelector';
 import { SkeletonSection } from './Skeleton';
 import {
   MiniProgressRing,
@@ -23,6 +25,8 @@ import {
   IconArrowRight,
   IconClose,
   IconEye,
+  IconEdit,
+  IconHistory,
 } from './Icons';
 import './TeamMembersView.css';
 
@@ -59,6 +63,21 @@ function getInitials(fullName, username) {
   return source.slice(0, 2).toUpperCase();
 }
 
+function formatLastModTime(value) {
+  if (!value) return '';
+  const normalized = String(value).includes('T')
+    ? String(value)
+    : `${String(value).replace(' ', 'T')}Z`;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return '';
+  const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
+  if (diffMin < 1) return 'az önce';
+  if (diffMin < 60) return `${diffMin} dk önce`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours} sa önce`;
+  return d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' });
+}
+
 export default function TeamMembersView({
   teamId,
   teamName,
@@ -85,6 +104,7 @@ export default function TeamMembersView({
   const [storyStatusFilter, setStoryStatusFilter] = useState(null);
 
   const [selectedMemberId, setSelectedMemberId] = useState(null);
+  const [manageTarget, setManageTarget] = useState(null);
   const [limitDraft, setLimitDraft] = useState('');
   const [limitSaving, setLimitSaving] = useState(false);
   const [limitFeedback, setLimitFeedback] = useState('');
@@ -113,6 +133,17 @@ export default function TeamMembersView({
       fetchSummary(range);
     }
   }, [fetchSummary, range, scope]);
+
+  useEffect(() => {
+    const onOrgUpdated = () => {
+      if (scope === 'team') {
+        fetchSummary(range);
+        if (onRetry) onRetry();
+      }
+    };
+    window.addEventListener('ashure:org-updated', onOrgUpdated);
+    return () => window.removeEventListener('ashure:org-updated', onOrgUpdated);
+  }, [fetchSummary, range, scope, onRetry]);
 
   const effectiveMembers = useMemo(() => {
     if (Array.isArray(summary?.members)) return summary.members;
@@ -151,7 +182,8 @@ export default function TeamMembersView({
       if (q) {
         const name = String(m?.fullName || '').toLowerCase();
         const uname = String(m?.username || '').toLowerCase();
-        if (!name.includes(q) && !uname.includes(q)) return false;
+        const tagMatch = Array.isArray(m?.tags) && m.tags.some((t) => String(t?.name || '').toLowerCase().includes(q));
+        if (!name.includes(q) && !uname.includes(q) && !tagMatch) return false;
       }
       if (storyStatusFilter) {
         const allMStories = [...(m?.openStories ?? []), ...(m?.recentStories ?? [])];
@@ -168,7 +200,8 @@ export default function TeamMembersView({
 
   useEffect(() => {
     if (selectedMember) {
-      setLimitDraft(String(selectedMember.dailyLimit ?? 5));
+      const raw = selectedMember.dailyLimit;
+      setLimitDraft(raw === null || raw === undefined || Number(raw) <= 0 ? '' : String(Number(raw)));
       setLimitFeedback('');
       setLimitError('');
     }
@@ -176,25 +209,36 @@ export default function TeamMembersView({
 
   const effectiveReadOnly = Boolean(readOnly || summary?.isReadOnly);
 
-  const canEditMemberLimit = (member) => {
+  const canManageMember = (member) => {
     if (!member || effectiveReadOnly) return false;
     if (isPatron) return true;
-    return isLeader && Number(currentUser?.teamId) === Number(member.teamId ?? teamId ?? currentUser?.teamId);
+    return isLeader && member.role === 'Member';
   };
+
+  const canEditMemberLimit = (member) => canManageMember(member);
 
   const handleSaveLimit = async () => {
     if (!selectedMember) return;
-    const parsed = Number(limitDraft);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
-      setLimitError('Günlük SP limiti 1 ile 100 arasında bir tam sayı olmalıdır.');
-      return;
+    let parsed = null;
+    if (limitDraft.trim() !== '') {
+      const n = Number(limitDraft);
+      if (!Number.isInteger(n) || n < 1 || n > 100) {
+        setLimitError('Günlük SP limiti boş (Limit Atanmadı) veya 1 ile 100 arasında bir tam sayı olmalıdır.');
+        return;
+      }
+      parsed = n;
     }
     setLimitSaving(true);
     setLimitError('');
     setLimitFeedback('');
     try {
       await usersApi.updateDailyLimit(selectedMember.userId ?? selectedMember.id, parsed);
-      setLimitFeedback(`Günlük limit ${parsed} SP olarak güncellendi.`);
+      setLimitFeedback(
+        parsed === null
+          ? 'Günlük limit kaldırıldı (Limit Atanmadı).'
+          : `Günlük limit ${parsed} SP olarak güncellendi.`
+      );
+      window.dispatchEvent(new CustomEvent('ashure:org-updated'));
       await fetchSummary(range);
       if (onRetry) await onRetry();
     } catch (err) {
@@ -372,6 +416,11 @@ export default function TeamMembersView({
               style={{ width: `${Math.min(100, kpis.overallCompletionRate ?? 0)}%` }}
             />
           </div>
+          {Number(kpis.totalBonusPoints ?? 0) > 0 && (
+            <div className="tmv-kpi-foot" style={{ marginTop: 6 }}>
+              Ortak İş / Bonus Puanı: <strong className="tmv-bonus-text">+{Number(kpis.totalBonusPoints)} Puan</strong>
+            </div>
+          )}
         </div>
 
         <div className="tmv-kpi-card">
@@ -571,13 +620,17 @@ export default function TeamMembersView({
                   : assignedPoints > 0
                     ? Math.min(100, Math.round((completedPoints / assignedPoints) * 100))
                     : null;
+              const hasConfiguredLimit =
+                member?.dailyLimit !== null &&
+                member?.dailyLimit !== undefined &&
+                Number(member.dailyLimit) > 0;
               const effectiveLimit =
                 member?.effectiveLimit !== undefined && member?.effectiveLimit !== null
                   ? Number(member.effectiveLimit)
                   : member?.effectiveDailyLimit !== undefined
                     ? Number(member.effectiveDailyLimit)
-                    : assignedPoints > 0
-                      ? Math.min(Number(member?.dailyLimit ?? 5), assignedPoints)
+                    : assignedPoints > 0 && hasConfiguredLimit
+                      ? Math.min(Number(member.dailyLimit), assignedPoints)
                       : 0;
               const statusLabel =
                 assignedPoints === 0
@@ -586,13 +639,23 @@ export default function TeamMembersView({
               const statusMeta = STATUS_BADGE_MAP[statusLabel] || STATUS_BADGE_MAP.İlerliyor;
               const StatusIcon = statusMeta.Icon;
               const blockedCount = Number(member?.blockedDependenciesCount ?? 0);
+              const memberCanManage = canManageMember(member);
+              const showPatronOnlyBadge =
+                !effectiveReadOnly && isLeader && !isPatron && (member.role === 'Leader' || member.role === 'Patron');
 
               return (
-                <button
+                <div
                   key={memberId}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   className={`tmv-member-card ${selectedMemberId === memberId ? 'is-selected' : ''}`}
                   onClick={() => setSelectedMemberId(memberId)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedMemberId(memberId);
+                    }
+                  }}
                 >
                   <div className="tmv-member-card-top">
                     <div className="tmv-member-cell">
@@ -601,9 +664,18 @@ export default function TeamMembersView({
                         <span className="tmv-member-name" title={member.fullName || member.username}>
                           {member.fullName || member.username}
                         </span>
-                        <span className={`tmv-role-badge role-${String(member.role || 'Member').toLowerCase()}`}>
-                          {ROLE_LABELS[member.role] || member.role}
-                        </span>
+                        <div className="tmv-member-role-row">
+                          <span className={`tmv-role-badge role-${String(member.role || 'Member').toLowerCase()}`}>
+                            {ROLE_LABELS[member.role] || member.role}
+                          </span>
+                          {showPatronOnlyBadge && (
+                            <span className="tmv-patron-only-badge">
+                              <IconLock width={10} height={10} />
+                              <span>Yalnızca Patron</span>
+                            </span>
+                          )}
+                        </div>
+                        <TagBadges tags={member.tags} max={3} compact />
                       </div>
                     </div>
 
@@ -620,7 +692,9 @@ export default function TeamMembersView({
                     <div style={{ textAlign: 'right' }}>
                       <span className="tmv-points-label">Bugün / Efektif Limit</span>
                       <strong className="tmv-points-val tmv-points-muted">
-                        {Number(member?.completedTodayPoints ?? 0)} / {effectiveLimit} SP
+                        {hasConfiguredLimit
+                          ? `${Number(member?.completedTodayPoints ?? 0)} / ${effectiveLimit} SP`
+                          : 'Limit Atanmadı'}
                       </strong>
                     </div>
                   </div>
@@ -635,19 +709,53 @@ export default function TeamMembersView({
                     <span className={`tmv-counter-chip ${blockedCount > 0 ? 'is-blocked' : ''}`}>
                       Engelli: <strong>{blockedCount}</strong>
                     </span>
+                    {Number(member?.bonusPoints ?? 0) > 0 && (
+                      <span
+                        className="tmv-counter-chip is-bonus"
+                        title="Ortak İş / Bonus Puanı (UserStory StoryPoints hesabından bağımsızdır)"
+                      >
+                        +{Number(member.bonusPoints)} Bonus
+                      </span>
+                    )}
                   </div>
+
+                  {isPatron && member?.lastModified && (
+                    <div className="tmv-last-mod">
+                      <IconHistory width={11} height={11} />
+                      <span>
+                        Son güncelleyen: {member.lastModified.actorName} ({member.lastModified.actorRole || 'Patron'}) ·{' '}
+                        {formatLastModTime(member.lastModified.createdAt)}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="tmv-member-card-foot">
                     <span className={`tmv-status-badge ${statusMeta.cls}`}>
                       <StatusIcon width={12} height={12} />
                       <span>{statusLabel}</span>
                     </span>
-                    <span className="tmv-view-hint">
-                      <span>Detay</span>
-                      <IconArrowRight width={12} height={12} />
-                    </span>
+                    <div className="tmv-card-foot-actions">
+                      {memberCanManage && (
+                        <button
+                          type="button"
+                          className="tmv-manage-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setManageTarget(member);
+                          }}
+                          title="Düzenle / Yönet"
+                        >
+                          <IconEdit width={12} height={12} />
+                          <span>Düzenle / Yönet</span>
+                        </button>
+                      )}
+                      <span className="tmv-view-hint">
+                        <span>Detay</span>
+                        <IconArrowRight width={12} height={12} />
+                      </span>
+                    </div>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -678,13 +786,29 @@ export default function TeamMembersView({
         }
         onClose={() => setSelectedMemberId(null)}
         footer={
-          <button
-            type="button"
-            className="btn-cancel"
-            onClick={() => setSelectedMemberId(null)}
-          >
-            Kapat
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {selectedMember && canManageMember(selectedMember) && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  const m = selectedMember;
+                  setSelectedMemberId(null);
+                  setManageTarget(m);
+                }}
+              >
+                <IconEdit width={14} height={14} />
+                <span>Düzenle / Yönet</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-cancel"
+              onClick={() => setSelectedMemberId(null)}
+            >
+              Kapat
+            </button>
+          </div>
         }
       >
         {selectedMember && (
@@ -704,9 +828,18 @@ export default function TeamMembersView({
                       : `${Number(selectedMember.completedPoints ?? 0)} / ${Number(selectedMember.assignedPoints ?? 0)} Puan`}
                   </strong>
                   <span>
-                    Bugün tamamlanan: {Number(selectedMember.completedTodayPoints ?? 0)} /{' '}
-                    {Number(selectedMember.effectiveLimit ?? selectedMember.effectiveDailyLimit ?? 0)} SP efektif limit
+                    {selectedMember.dailyLimit === null ||
+                    selectedMember.dailyLimit === undefined ||
+                    Number(selectedMember.dailyLimit) <= 0
+                      ? 'Günlük limit tanımlanmamış (Limit Atanmadı)'
+                      : `Bugün tamamlanan: ${Number(selectedMember.completedTodayPoints ?? 0)} / ${Number(selectedMember.effectiveLimit ?? selectedMember.effectiveDailyLimit ?? 0)} SP efektif limit`}
                   </span>
+                  {Number(selectedMember.bonusPoints ?? 0) > 0 && (
+                    <span className="tmv-bonus-text" style={{ fontSize: '0.78rem', fontWeight: 700 }}>
+                      Ortak İş / Bonus Puanı: +{Number(selectedMember.bonusPoints)} Puan
+                    </span>
+                  )}
+                  <TagBadges tags={selectedMember.tags} max={6} compact />
                 </div>
               </div>
 
@@ -722,9 +855,18 @@ export default function TeamMembersView({
                       min="1"
                       max="100"
                       step="1"
+                      placeholder="Limit Atanmadı"
                       value={limitDraft}
                       onChange={(e) => setLimitDraft(e.target.value)}
                     />
+                    <button
+                      type="button"
+                      className="tmv-limit-clear-btn"
+                      disabled={limitSaving}
+                      onClick={() => setLimitDraft('')}
+                    >
+                      Temizle
+                    </button>
                     <button
                       type="button"
                       className="tmv-limit-save-btn"
@@ -792,6 +934,16 @@ export default function TeamMembersView({
           </div>
         )}
       </WideModal>
+
+      <UserManageModal
+        isOpen={Boolean(manageTarget)}
+        user={manageTarget}
+        onClose={() => setManageTarget(null)}
+        onSaved={async () => {
+          await fetchSummary(range);
+          if (onRetry) await onRetry();
+        }}
+      />
     </div>
   );
 }

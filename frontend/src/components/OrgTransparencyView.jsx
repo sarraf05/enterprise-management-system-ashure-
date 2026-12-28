@@ -3,6 +3,7 @@ import { organizationsApi } from '../services/api';
 import { OrgTeamsBarChart } from './TransparencyCharts';
 import TeamMembersView from './TeamMembersView';
 import WorkItemDrawer from './WorkItemDrawer';
+import { TagBadges } from './TagSelector';
 import { SkeletonSection } from './Skeleton';
 import EmptyState from './EmptyState';
 import {
@@ -283,6 +284,11 @@ export default function OrgTransparencyView({
               style={{ width: `${Math.min(100, kpis.orgCompletionRate ?? 0)}%` }}
             />
           </div>
+          {Number(kpis.orgBonusPointsTotal ?? 0) > 0 && (
+            <div className="otv-kpi-foot" style={{ marginTop: 6 }}>
+              Ortak İş / Bonus Puanı: <strong className="otv-bonus-text">+{Number(kpis.orgBonusPointsTotal)} Puan</strong>
+            </div>
+          )}
         </div>
 
         <div className="otv-kpi-card">
@@ -458,7 +464,10 @@ export default function OrgTransparencyView({
                   </div>
 
                   <div className="otv-team-meta-row">
-                    <span>Lider: <strong>{team.leaderName || 'Atanmamış'}</strong></span>
+                    <span className="otv-leader-inline">
+                      <span>Lider: <strong>{team.leaderName || 'Atanmamış'}</strong></span>
+                      <TagBadges tags={team.leaderTags} max={2} compact />
+                    </span>
                     <span>Üye: <strong>{Number(team?.memberCount ?? 0)}</strong></span>
                   </div>
 
@@ -495,6 +504,14 @@ export default function OrgTransparencyView({
                     <span className={`otv-chip ${blocked > 0 ? 'is-blocked' : ''}`}>
                       Engelli: <strong>{blocked}</strong>
                     </span>
+                    {Number(team?.totalBonusPoints ?? 0) > 0 && (
+                      <span
+                        className="otv-chip is-bonus"
+                        title="Ortak İş / Bonus Puanı (UserStory StoryPoints hesabından bağımsızdır)"
+                      >
+                        +{Number(team.totalBonusPoints)} Bonus
+                      </span>
+                    )}
                   </div>
 
                   <div className="otv-team-foot">

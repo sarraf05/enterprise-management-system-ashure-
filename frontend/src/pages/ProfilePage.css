@@ -1,0 +1,145 @@
+.prof-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 960px;
+}
+
+.prof-header h1 {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.prof-subtitle {
+  font-size: 0.85rem;
+  color: #64748B;
+  margin-top: 2px;
+}
+
+.prof-summary-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.prof-summary-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.prof-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: #0F172A;
+  color: #FFFFFF;
+  font-size: 1rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.prof-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 1.02rem;
+  color: #0F172A;
+}
+
+.prof-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: #64748B;
+  margin-top: 3px;
+}
+
+.prof-dept-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid #F1F5F9;
+}
+
+.prof-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.prof-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.prof-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #0F172A;
+}
+
+.prof-card-head h2 {
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.prof-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.prof-field label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.prof-field input,
+.prof-field textarea {
+  padding: 9px 12px;
+  border: 1px solid #CBD5E1;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  color: #0F172A;
+  background: #FFFFFF;
+}
+
+.prof-field input:focus,
+.prof-field textarea:focus {
+  border-color: #0078D4;
+  box-shadow: 0 0 0 3px rgba(0, 120, 212, 0.12);
+}
+
+.prof-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+@media (max-width: 760px) {
+  .prof-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,23 +1,27 @@
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
-import { teamsApi } from '../services/api';
+import { useSearchParams } from 'react-router-dom';
+import { teamsApi, auditApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import TeamCard from '../components/TeamCard';
 import TeamModal from '../components/TeamModal';
 import { SkeletonCardGrid, SkeletonSection } from '../components/Skeleton';
 import EmptyState from '../components/EmptyState';
-import { IconPlus, IconAlert, IconEmpty, IconLayers, IconBuilding } from '../components/Icons';
+import { IconPlus, IconAlert, IconEmpty, IconLayers, IconBuilding, IconHistory } from '../components/Icons';
 import './Dashboard.css';
 
 const OrgTransparencyView = lazy(() => import('../components/OrgTransparencyView'));
+const AuditChangesPanel = lazy(() => import('../components/AuditChangesPanel'));
 
 export default function Dashboard() {
   const { isPatron, user } = useAuth();
   const toast = useToast();
-  const [activeView, setActiveView] = useState('teams'); // 'teams' | 'transparency'
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [activeView, setActiveView] = useState('teams'); // 'teams' | 'transparency' | 'changes'
   const [teams, setTeams] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [auditUnreadCount, setAuditUnreadCount] = useState(0);
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -37,9 +41,47 @@ export default function Dashboard() {
     }
   }, []);
 
+  const fetchAuditUnread = useCallback(async () => {
+    if (!isPatron) return;
+    try {
+      const data = await auditApi.getChanges('leader', 1);
+      setAuditUnreadCount(Number(data?.unreadLeaderCount ?? 0));
+    } catch {
+      // silent
+    }
+  }, [isPatron]);
+
   useEffect(() => {
     fetchTeams();
-  }, [fetchTeams]);
+    fetchAuditUnread();
+  }, [fetchTeams, fetchAuditUnread]);
+
+  useEffect(() => {
+    const onOrgUpdated = () => {
+      fetchTeams();
+      fetchAuditUnread();
+    };
+    const onAuditSeen = () => setAuditUnreadCount(0);
+    window.addEventListener('ashure:org-updated', onOrgUpdated);
+    window.addEventListener('ashure:audit-seen', onAuditSeen);
+    return () => {
+      window.removeEventListener('ashure:org-updated', onOrgUpdated);
+      window.removeEventListener('ashure:audit-seen', onAuditSeen);
+    };
+  }, [fetchTeams, fetchAuditUnread]);
+
+  useEffect(() => {
+    const action = searchParams.get('action');
+    if (action === 'create-team' && isPatron) {
+      setActiveView('teams');
+      setModalMode('create');
+      setSelectedTeam(null);
+      setIsModalOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, isPatron, setSearchParams]);
 
   const handleOpenCreate = () => {
     setModalMode('create');
@@ -101,6 +143,23 @@ export default function Dashboard() {
               <IconBuilding width={14} height={14} />
               <span>Tüm Ekipler (Şirket)</span>
             </button>
+            {isPatron && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeView === 'changes'}
+                className={`dashboard-view-btn ${activeView === 'changes' ? 'is-active' : ''}`}
+                onClick={() => setActiveView('changes')}
+              >
+                <IconHistory width={14} height={14} />
+                <span>Değişiklik Geçmişi</span>
+                {auditUnreadCount > 0 && (
+                  <span className="dashboard-unread-badge">
+                    {auditUnreadCount > 99 ? '99+' : auditUnreadCount}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
 
           {isPatron && activeView === 'teams' && (
@@ -115,6 +174,10 @@ export default function Dashboard() {
       {activeView === 'transparency' ? (
         <Suspense fallback={<SkeletonSection rows={5} label="Şirket geneli ekip şeffaflığı yükleniyor..." />}>
           <OrgTransparencyView currentTeamId={user?.teamId ?? null} />
+        </Suspense>
+      ) : activeView === 'changes' && isPatron ? (
+        <Suspense fallback={<SkeletonSection rows={5} label="Değişiklik geçmişi yükleniyor..." />}>
+          <AuditChangesPanel />
         </Suspense>
       ) : (
         <>

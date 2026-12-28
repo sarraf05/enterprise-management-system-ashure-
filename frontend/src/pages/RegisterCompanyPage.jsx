@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { orgPresetsApi } from '../services/api';
 import { IconBuilding, IconShield, IconAlert, IconArrowLeft } from '../components/Icons';
 import './Login.css';
 
@@ -9,6 +10,8 @@ export default function RegisterCompanyPage() {
   const navigate = useNavigate();
 
   const [companyName, setCompanyName] = useState('');
+  const [companyType, setCompanyType] = useState('software_tech');
+  const [presets, setPresets] = useState([]);
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -16,6 +19,16 @@ export default function RegisterCompanyPage() {
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    orgPresetsApi
+      .getAll()
+      .then((res) => {
+        const list = Array.isArray(res?.presets) ? res.presets : Array.isArray(res) ? res : [];
+        setPresets(list);
+      })
+      .catch(() => setPresets([]));
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -30,6 +43,7 @@ export default function RegisterCompanyPage() {
     try {
       await registerCompany({
         companyName: companyName.trim(),
+        companyType,
         fullName: fullName.trim(),
         username: username.trim().toLowerCase(),
         email: email.trim().toLowerCase(),
@@ -79,17 +93,50 @@ export default function RegisterCompanyPage() {
         )}
 
         <form className="auth-form" onSubmit={handleSubmit}>
-          <div className="auth-field">
-            <label htmlFor="reg-company">Şirket / Organizasyon Adı</label>
-            <input
-              id="reg-company"
-              type="text"
-              value={companyName}
-              onChange={(e) => setCompanyName(e.target.value)}
-              placeholder="Örn: Acme Teknoloji"
-              required
-              autoFocus
-            />
+          <div className="auth-form-grid">
+            <div className="auth-field">
+              <label htmlFor="reg-company">Şirket / Organizasyon Adı</label>
+              <input
+                id="reg-company"
+                type="text"
+                value={companyName}
+                onChange={(e) => setCompanyName(e.target.value)}
+                placeholder="Örn: Acme Teknoloji"
+                required
+                autoFocus
+              />
+            </div>
+
+            <div className="auth-field">
+              <label htmlFor="reg-sector">Şirket Türü / Sektör</label>
+              <select
+                id="reg-sector"
+                value={companyType}
+                onChange={(e) => setCompanyType(e.target.value)}
+                style={{
+                  height: 42,
+                  padding: '0 12px',
+                  border: '1px solid #CBD5E1',
+                  borderRadius: 10,
+                  background: '#FFFFFF',
+                  fontSize: '0.9rem',
+                  color: '#0F172A',
+                }}
+              >
+                {presets.length > 0 ? (
+                  presets.map((p) => (
+                    <option key={p.key} value={p.key}>
+                      {p.label}
+                    </option>
+                  ))
+                ) : (
+                  <>
+                    <option value="software_tech">Yazılım / Teknoloji / SaaS</option>
+                    <option value="general_custom">Genel İşletme / Özel Şirket</option>
+                  </>
+                )}
+              </select>
+            </div>
           </div>
 
           <div className="auth-form-grid">

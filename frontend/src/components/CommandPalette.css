@@ -1,0 +1,155 @@
+.cmdp-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 90);
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12vh 16px 24px;
+}
+
+.cmdp-dialog {
+  width: 100%;
+  max-width: 560px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 16px;
+  box-shadow: 0 24px 60px -12px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.cmdp-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.cmdp-search-icon {
+  color: #64748B;
+  flex-shrink: 0;
+}
+
+.cmdp-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.94rem;
+  color: #0F172A;
+  background: transparent;
+  border: none;
+}
+
+.cmdp-input::placeholder {
+  color: #94A3B8;
+}
+
+.cmdp-kbd {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #64748B;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-family: inherit;
+}
+
+.cmdp-results {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cmdp-empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: #64748B;
+}
+
+.cmdp-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  color: #0F172A;
+  transition: background-color 0.1s ease;
+}
+
+.cmdp-item.active {
+  background: #EFF6FC;
+}
+
+.cmdp-item-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #334155;
+  flex-shrink: 0;
+}
+
+.cmdp-item.active .cmdp-item-icon {
+  background: #FFFFFF;
+  border-color: #C7E0F4;
+  color: #0078D4;
+}
+
+.cmdp-item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cmdp-item-label {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #0F172A;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmdp-item-sub {
+  font-size: 0.74rem;
+  color: #64748B;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmdp-item-group {
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: #64748B;
+  background: #F1F5F9;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.cmdp-item-arrow {
+  color: #94A3B8;
+  flex-shrink: 0;
+}
+
+.cmdp-item.active .cmdp-item-arrow {
+  color: #0078D4;
+}

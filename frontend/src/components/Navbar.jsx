@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { notificationsApi, messagesApi } from '../services/api';
+import { notificationsApi, messagesApi, auditApi } from '../services/api';
 import {
   IconUsers,
   IconLogOut,
@@ -13,6 +13,7 @@ import {
   IconAlert,
   IconLink,
   IconMail,
+  IconHistory,
 } from './Icons';
 import './Navbar.css';
 
@@ -49,7 +50,7 @@ function formatNotificationTime(dateStr) {
 }
 
 export default function Navbar() {
-  const { user, isAdminOrLeader, logout } = useAuth();
+  const { user, isPatron, isAdminOrLeader, logout } = useAuth();
   const location = useLocation();
 
   const [isNotifOpen, setIsNotifOpen] = useState(false);
@@ -58,6 +59,7 @@ export default function Navbar() {
   const [notifLoading, setNotifLoading] = useState(false);
   const [notifError, setNotifError] = useState(null);
   const [msgUnreadCount, setMsgUnreadCount] = useState(0);
+  const [auditUnreadCount, setAuditUnreadCount] = useState(0);
   const notifWrapperRef = useRef(null);
 
   const loadNotifications = useCallback(async (silent = false) => {
@@ -87,15 +89,27 @@ export default function Navbar() {
     }
   }, [user?.id]);
 
+  const loadUnreadAudit = useCallback(async () => {
+    if (!user?.id || !isPatron) return;
+    try {
+      const data = await auditApi.getChanges('leader', 1);
+      setAuditUnreadCount(Number(data?.unreadLeaderCount ?? 0));
+    } catch {
+      // silent background sync
+    }
+  }, [user?.id, isPatron]);
+
   useEffect(() => {
     loadNotifications(true);
     loadUnreadMessages();
+    loadUnreadAudit();
     const interval = setInterval(() => {
       loadNotifications(true);
       loadUnreadMessages();
+      loadUnreadAudit();
     }, 60000);
     return () => clearInterval(interval);
-  }, [loadNotifications, loadUnreadMessages, location.pathname]);
+  }, [loadNotifications, loadUnreadMessages, loadUnreadAudit, location.pathname]);
 
   useEffect(() => {
     const onMessagesUpdated = (e) => {
@@ -106,9 +120,17 @@ export default function Navbar() {
         loadUnreadMessages();
       }
     };
+    const onOrgUpdated = () => loadUnreadAudit();
+    const onAuditSeen = () => setAuditUnreadCount(0);
     window.addEventListener('ashure:messages-updated', onMessagesUpdated);
-    return () => window.removeEventListener('ashure:messages-updated', onMessagesUpdated);
-  }, [loadUnreadMessages]);
+    window.addEventListener('ashure:org-updated', onOrgUpdated);
+    window.addEventListener('ashure:audit-seen', onAuditSeen);
+    return () => {
+      window.removeEventListener('ashure:messages-updated', onMessagesUpdated);
+      window.removeEventListener('ashure:org-updated', onOrgUpdated);
+      window.removeEventListener('ashure:audit-seen', onAuditSeen);
+    };
+  }, [loadUnreadMessages, loadUnreadAudit]);
 
   useEffect(() => {
     if (!isNotifOpen) return undefined;
@@ -211,10 +233,29 @@ export default function Navbar() {
             {isAdminOrLeader && (
               <Link
                 to="/users"
-                className={`navbar-link ${location.pathname === '/users' ? 'active' : ''}`}
+                className={`navbar-link ${location.pathname === '/users' && !location.search.includes('tab=changes') ? 'active' : ''}`}
               >
                 <IconUsers width={15} height={15} />
                 <span>Kullanıcı Yönetimi</span>
+              </Link>
+            )}
+
+            {isPatron && (
+              <Link
+                to="/users?tab=changes"
+                className={`navbar-link ${location.pathname === '/users' && location.search.includes('tab=changes') ? 'active' : ''}`}
+              >
+                <IconHistory width={15} height={15} />
+                <span>Değişiklik Geçmişi</span>
+                {auditUnreadCount > 0 && (
+                  <span
+                    className="nav-unread-badge"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                    aria-label={`${auditUnreadCount} okunmamış lider değişikliği`}
+                  >
+                    {auditUnreadCount > 99 ? '99+' : auditUnreadCount}
+                  </span>
+                )}
               </Link>
             )}
           </nav>

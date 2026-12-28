@@ -584,3 +584,80 @@
   }
 }
 
+.um-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 0.69rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.um-team-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.um-team-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eff6fc;
+  border: 1px solid #bfdbfe;
+  color: #0078d4;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.um-limit-unset {
+  color: #64748b;
+  font-style: italic;
+  font-weight: 500;
+}
+
+.um-last-mod-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 0.7rem;
+  color: #64748b;
+}
+
+.um-action-btn--primary {
+  background: #eff6fc;
+  border-color: #bfdbfe;
+  color: #0078d4;
+  font-weight: 700;
+}
+
+.um-action-btn--primary:hover:not(:disabled) {
+  background: #deecf9;
+  border-color: #93c5fd;
+  color: #005a9e;
+}
+
+.um-patron-only-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  color: #6d28d9;
+  font-size: 0.71rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+

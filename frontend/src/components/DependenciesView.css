@@ -457,3 +457,121 @@
   color: #64748b;
 }
 
+.dv-mode-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  background: #f1f5f9;
+  padding: 4px;
+  border-radius: 10px;
+  width: 100%;
+}
+
+.dv-mode-btn {
+  flex: 1;
+  min-width: 90px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.dv-mode-btn.is-active {
+  background: #ffffff;
+  color: #0078d4;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+.dv-field-subhint {
+  display: block;
+  margin-top: 5px;
+  font-size: 0.73rem;
+  color: #64748b;
+  line-height: 1.35;
+}
+
+.dv-points-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dv-points-grid input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.dv-target-tag-chip {
+  border-color: color-mix(in srgb, var(--tag-color, #0078d4) 40%, #e2e8f0);
+  color: var(--tag-color, #0078d4);
+  background: #f8fafc;
+}
+
+.dv-tag-count {
+  font-size: 0.68rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  color: #475569;
+}
+
+.dv-target-user-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dv-card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dv-points-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #eff6fc;
+  border: 1px solid #bfdbfe;
+  color: #0078d4;
+}
+
+.dv-points-badge.has-bonus {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+
+.dv-recipient-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  width: fit-content;
+}
+
+.dv-recipient-banner.is-self {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #047857;
+}
+
+.dv-recipient-banner.is-other {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #475569;
+}
+

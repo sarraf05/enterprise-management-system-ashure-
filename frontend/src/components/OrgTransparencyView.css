@@ -672,3 +672,22 @@
     width: 100%;
   }
 }
+
+.otv-leader-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.otv-bonus-text {
+  color: #059669;
+  font-weight: 700;
+}
+
+.otv-chip.is-bonus {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+  font-weight: 700;
+}

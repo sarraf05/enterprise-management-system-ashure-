@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useSearchParams } from 'react-router-dom';
 import { teamsApi, sprintsApi, workItemsApi, dependenciesApi } from '../services/api';
 import BacklogView from '../components/BacklogView';
 import SprintView from '../components/SprintView';
@@ -18,6 +18,7 @@ const DependenciesView = lazy(() => import('../components/DependenciesView'));
 export default function TeamDetail() {
   const { id } = useParams();
   const teamId = parseInt(id, 10);
+  const [searchParams, setSearchParams] = useSearchParams();
   const { canCreateWorkItemType } = useAuth();
 
   const [team, setTeam] = useState(null);
@@ -124,6 +125,48 @@ export default function TeamDetail() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const tab = searchParams.get('tab');
+    if (tab && ['backlog', 'sprints', 'members', 'dependencies'].includes(tab)) {
+      setActiveTab(tab);
+      if (tab === 'dependencies') loadDependencies();
+      if (tab === 'members') loadMembers();
+    } else if (tab === 'sprint') {
+      setActiveTab('sprints');
+    }
+  }, [searchParams, loadDependencies, loadMembers]);
+
+  useEffect(() => {
+    const action = searchParams.get('action');
+    if (action === 'create-workitem') {
+      setCreateParent(null);
+      if (canCreateWorkItemType('Epic')) setCreateType('Epic');
+      else if (canCreateWorkItemType('Feature')) setCreateType('Feature');
+      else if (canCreateWorkItemType('UserStory')) setCreateType('UserStory');
+      else setCreateType('Task');
+      setCreateSprintId(null);
+      setIsCreateWorkItemOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, canCreateWorkItemType]);
+
+  useEffect(() => {
+    const itemIdParam = searchParams.get('item');
+    if (!itemIdParam || loading || workItems.length === 0) return;
+    const itemId = parseInt(itemIdParam, 10);
+    const target = workItems.find((w) => w.id === itemId);
+    if (target) {
+      setSelectedItem(target);
+      setIsDrawerPreview(false);
+      setIsDrawerOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('item');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, loading, workItems, setSearchParams]);
 
   // Bağımlılık oluşturulduğunda veya çözüldüğünde ilgili UserStory kilidini anında güncelle
   const handleDependencyChanged = useCallback((sourceWorkItemId, unresolvedCount) => {

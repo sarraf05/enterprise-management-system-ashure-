@@ -133,8 +133,16 @@ async function apiRequest(path, { method = 'GET', body, headers, fallbackError =
   }
   const res = await apiFetch(path, options, { retryOn401, skipAuth });
   if (!res.ok) {
+    let errCode = null;
+    try {
+      const cloneData = await res.clone().json();
+      if (cloneData && typeof cloneData.code === 'string') errCode = cloneData.code;
+    } catch {
+      // ignore non-JSON
+    }
     const err = new Error(await parseErrorMessage(res, fallbackError));
     err.status = res.status;
+    if (errCode) err.code = errCode;
     throw err;
   }
   if (res.status === 204) return null;
@@ -190,10 +198,122 @@ export const authApi = {
     if (data?.accessToken) setAccessToken(data.accessToken);
     return data;
   },
+
+  async completeOnboarding(payload) {
+    const data = await apiRequest('/auth/complete-onboarding', {
+      method: 'POST',
+      body: payload,
+      fallbackError: 'Profil kurulumu tamamlanamadı',
+    });
+    if (data?.accessToken) setAccessToken(data.accessToken);
+    return data;
+  },
+};
+
+export const orgPresetsApi = {
+  getAll: () =>
+    apiRequest('/org-presets', {
+      skipAuth: true,
+      retryOn401: false,
+      fallbackError: 'Sektör şablonları yüklenemedi',
+    }),
+};
+
+export const overviewApi = {
+  get: () => apiRequest('/overview', { fallbackError: 'Genel bakış verileri yüklenemedi' }),
+};
+
+export const profileApi = {
+  update: (payload) =>
+    apiRequest('/profile', {
+      method: 'PATCH',
+      body: payload,
+      fallbackError: 'Profil güncellenemedi',
+    }),
+};
+
+export const orgSettingsApi = {
+  get: () => apiRequest('/organization/settings', { fallbackError: 'Şirket ayarları yüklenemedi' }),
+  update: (payload) =>
+    apiRequest('/organization/settings', {
+      method: 'PATCH',
+      body: payload,
+      fallbackError: 'Şirket ayarları güncellenemedi',
+    }),
+  getChart: () => apiRequest('/organization/chart', { fallbackError: 'Organizasyon şeması yüklenemedi' }),
+};
+
+export const departmentsApi = {
+  getAll: ({ includeInactive = false } = {}) =>
+    apiRequest(`/departments${includeInactive ? '?includeInactive=1' : ''}`, {
+      fallbackError: 'Departmanlar yüklenemedi',
+    }),
+  create: (payload) =>
+    apiRequest('/departments', {
+      method: 'POST',
+      body: payload,
+      fallbackError: 'Departman oluşturulamadı',
+    }),
+  update: (id, payload) =>
+    apiRequest(`/departments/${id}`, {
+      method: 'PUT',
+      body: payload,
+      fallbackError: 'Departman güncellenemedi',
+    }),
+  archive: (id) =>
+    apiRequest(`/departments/${id}`, {
+      method: 'DELETE',
+      fallbackError: 'Departman arşivlenemedi',
+    }),
+};
+
+export const rolesApi = {
+  getAll: () => apiRequest('/roles', { fallbackError: 'Roller yüklenemedi' }),
+  create: (payload) =>
+    apiRequest('/roles', {
+      method: 'POST',
+      body: payload,
+      fallbackError: 'Rol oluşturulamadı',
+    }),
+  update: (id, payload) =>
+    apiRequest(`/roles/${id}`, {
+      method: 'PUT',
+      body: payload,
+      fallbackError: 'Rol güncellenemedi',
+    }),
+  remove: (id) =>
+    apiRequest(`/roles/${id}`, {
+      method: 'DELETE',
+      fallbackError: 'Rol silinemedi',
+    }),
+};
+
+export const tagsApi = {
+  getAll: () => apiRequest('/tags', { fallbackError: 'Etiketler yüklenemedi' }),
+
+  create: (payload) =>
+    apiRequest('/tags', {
+      method: 'POST',
+      body: payload,
+      fallbackError: 'Etiket oluşturulamadı',
+    }),
+
+  remove: (id) =>
+    apiRequest(`/tags/${id}`, {
+      method: 'DELETE',
+      fallbackError: 'Etiket silinemedi',
+    }),
 };
 
 export const usersApi = {
-  getAll: () => apiRequest('/users', { fallbackError: 'Kullanıcılar yüklenemedi' }),
+  getAll: (options = {}) => {
+    const scope = typeof options === 'string' ? options : options?.scope;
+    const qs = scope ? `?scope=${encodeURIComponent(scope)}` : '';
+    return apiRequest(`/users${qs}`, { fallbackError: 'Kullanıcılar yüklenemedi' });
+  },
+
+  getDirectory: () =>
+    apiRequest('/users?scope=directory', { fallbackError: 'Çalışan rehberi yüklenemedi' }),
 
   create: (userData) =>
     apiRequest('/users', { method: 'POST', body: userData, fallbackError: 'Kullanıcı oluşturulamadı' }),
@@ -219,10 +339,48 @@ export const usersApi = {
       fallbackError: 'Yetkiler güncellenemedi',
     }),
 
+  update: (id, payload) =>
+    apiRequest(`/users/${id}`, {
+      method: 'PUT',
+      body: payload,
+      fallbackError: 'Kullanıcı bilgileri güncellenemedi',
+    }),
+
+  updateTags: (id, tagIds) =>
+    apiRequest(`/users/${id}/tags`, {
+      method: 'PUT',
+      body: { tagIds },
+      fallbackError: 'Kullanıcı etiketleri güncellenemedi',
+    }),
+
+  updateDepartments: (id, departments) =>
+    apiRequest(`/users/${id}/departments`, {
+      method: 'PUT',
+      body: { departments },
+      fallbackError: 'Kullanıcı departmanları güncellenemedi',
+    }),
+
+  getMemberships: (id) =>
+    apiRequest(`/users/${id}/memberships`, {
+      fallbackError: 'Ekip üyelikleri alınamadı',
+    }),
+
+  manageTeamMembership: (id, payload) =>
+    apiRequest(`/users/${id}/teams`, {
+      method: 'POST',
+      body: payload,
+      fallbackError: 'Ekip üyeliği güncellenemedi',
+    }),
+
   updateDailyLimit: (id, dailyLimit) =>
     apiRequest(`/users/${id}/daily-limit`, {
       method: 'PATCH',
-      body: { dailyLimit: Number(dailyLimit) },
+      body: {
+        dailyLimit:
+          dailyLimit === null || dailyLimit === undefined || dailyLimit === ''
+            ? null
+            : Number(dailyLimit),
+      },
       fallbackError: 'Günlük limit güncellenemedi',
     }),
 
@@ -232,6 +390,22 @@ export const usersApi = {
       fallbackError: 'Denetim kayıtları yüklenemedi',
     });
   },
+};
+
+export const auditApi = {
+  getChanges: (scope = 'all', limit = 80) => {
+    const clamped = Math.max(1, Math.min(150, Number(limit) || 80));
+    return apiRequest(
+      `/audit-logs/changes?scope=${encodeURIComponent(scope || 'all')}&limit=${encodeURIComponent(clamped)}`,
+      { fallbackError: 'Değişiklik geçmişi yüklenemedi' }
+    );
+  },
+
+  markSeen: () =>
+    apiRequest('/audit-logs/mark-seen', {
+      method: 'POST',
+      fallbackError: 'Okundu bilgisi güncellenemedi',
+    }),
 };
 
 export const teamsApi = {
@@ -244,6 +418,13 @@ export const teamsApi = {
 
   update: (id, teamData) =>
     apiRequest(`/teams/${id}`, { method: 'PUT', body: teamData, fallbackError: 'Ekip güncellenemedi' }),
+
+  assignLeader: (teamId, payload) =>
+    apiRequest(`/teams/${teamId}/leader`, {
+      method: 'POST',
+      body: payload,
+      fallbackError: 'Ekip liderliği güncellenemedi',
+    }),
 
   getDirectory: () => apiRequest('/teams/directory', { fallbackError: 'Ekip rehberi yüklenemedi' }),
 

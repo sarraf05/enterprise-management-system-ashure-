@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { messagesApi, workItemsApi, sprintsApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import WorkItemDrawer from './WorkItemDrawer';
+import { TagBadges } from './TagSelector';
 import {
   IconMail,
   IconInbox,
@@ -20,6 +22,8 @@ import {
   IconTask,
   IconEpic,
   IconFeature,
+  IconBuilding,
+  IconShield,
 } from './Icons';
 import {
   parseMessageBodyTokens,
@@ -67,10 +71,10 @@ function WorkItemTypeIcon({ type }) {
   return <IconTask width={12} height={12} />;
 }
 
-function SafeMessageBody({ body, linkedWorkItems = [], mentionedUsers = [], onPreviewWorkItem }) {
+function SafeMessageBody({ body, linkedWorkItems = [], mentionedUsers = [], mentionedTags = [], onPreviewWorkItem }) {
   const tokens = useMemo(
-    () => parseMessageBodyTokens(body, linkedWorkItems, mentionedUsers),
-    [body, linkedWorkItems, mentionedUsers]
+    () => parseMessageBodyTokens(body, linkedWorkItems, mentionedUsers, mentionedTags),
+    [body, linkedWorkItems, mentionedUsers, mentionedTags]
   );
 
   if (tokens.length === 0) return null;
@@ -78,6 +82,20 @@ function SafeMessageBody({ body, linkedWorkItems = [], mentionedUsers = [], onPr
   return (
     <div className="msg-body-text">
       {tokens.map((tok, idx) => {
+        if (tok.type === 'tag-mention') {
+          const color = tok.tag?.color || '#0078D4';
+          return (
+            <span
+              key={`tg-${idx}`}
+              className="msg-inline-tag-mention"
+              style={{ '--tag-color': color }}
+              title={`Etiket Grubu: @${tok.tag?.name || tok.value}`}
+            >
+              <span className="msg-inline-tag-dot" style={{ backgroundColor: color }} />
+              {tok.value}
+            </span>
+          );
+        }
         if (tok.type === 'mention') {
           return (
             <span
@@ -127,6 +145,9 @@ function MentionAwareTextarea({
   maxLength = MESSAGE_BODY_MAX,
   ariaLabel,
   onSelectMentionUser,
+  onSelectMentionTag,
+  onSelectMentionDept,
+  onSelectMentionRole,
   onSelectWorkItem,
   onSubmitShortcut,
 }) {
@@ -158,8 +179,23 @@ function MentionAwareTextarea({
       debounceRef.current = setTimeout(async () => {
         setLoadingOpts(true);
         try {
-          const rowsFound = await messagesApi.autocomplete(detected.type, detected.query);
-          setOptions(Array.isArray(rowsFound) ? rowsFound : []);
+          if (detected.type === 'user') {
+            const res = await messagesApi.autocomplete('all', detected.query);
+            const usersArr = Array.isArray(res?.users) ? res.users : (Array.isArray(res) ? res : []);
+            const deptsArr = Array.isArray(res?.departments) ? res.departments : [];
+            const rolesArr = Array.isArray(res?.roles) ? res.roles : [];
+            const tagsArr = Array.isArray(res?.tags) ? res.tags : [];
+            const combined = [
+              ...usersArr.map((u) => ({ ...u, _kind: 'user' })),
+              ...deptsArr.map((d) => ({ ...d, _kind: 'department' })),
+              ...rolesArr.map((r) => ({ ...r, _kind: 'role' })),
+              ...tagsArr.map((t) => ({ ...t, _kind: 'tag' })),
+            ];
+            setOptions(combined);
+          } else {
+            const rowsFound = await messagesApi.autocomplete(detected.type, detected.query);
+            setOptions(Array.isArray(rowsFound) ? rowsFound.map((w) => ({ ...w, _kind: 'workitem' })) : []);
+          }
         } catch {
           setOptions([]);
         } finally {
@@ -177,11 +213,19 @@ function MentionAwareTextarea({
   const selectOption = useCallback(
     (opt) => {
       if (!trigger || !opt) return;
-      const insertToken = trigger.type === 'user' ? opt.username : opt.mentionToken;
+      const insertToken =
+        opt._kind === 'user'
+          ? opt.username
+          : opt._kind === 'tag' || opt._kind === 'department' || opt._kind === 'role'
+            ? opt.name
+            : opt.mentionToken;
       const { nextText, nextCursor } = applyAutocompleteInsertion(value, trigger, insertToken);
       onChange(nextText);
-      if (trigger.type === 'user' && onSelectMentionUser) onSelectMentionUser(opt);
-      if (trigger.type === 'workitem' && onSelectWorkItem) onSelectWorkItem(opt);
+      if (opt._kind === 'user' && onSelectMentionUser) onSelectMentionUser(opt);
+      if (opt._kind === 'tag' && onSelectMentionTag) onSelectMentionTag(opt);
+      if (opt._kind === 'department' && onSelectMentionDept) onSelectMentionDept(opt);
+      if (opt._kind === 'role' && onSelectMentionRole) onSelectMentionRole(opt);
+      if (opt._kind === 'workitem' && onSelectWorkItem) onSelectWorkItem(opt);
       closePopup();
       requestAnimationFrame(() => {
         if (textareaRef.current) {
@@ -190,7 +234,7 @@ function MentionAwareTextarea({
         }
       });
     },
-    [trigger, value, onChange, onSelectMentionUser, onSelectWorkItem, closePopup]
+    [trigger, value, onChange, onSelectMentionUser, onSelectMentionTag, onSelectMentionDept, onSelectMentionRole, onSelectWorkItem, closePopup]
   );
 
   const handleKeyDown = (e) => {
@@ -229,19 +273,24 @@ function MentionAwareTextarea({
     }
   };
 
+  const userOpts = trigger?.type === 'user' ? options.filter((o) => o._kind === 'user') : [];
+  const deptOpts = trigger?.type === 'user' ? options.filter((o) => o._kind === 'department') : [];
+  const roleOpts = trigger?.type === 'user' ? options.filter((o) => o._kind === 'role') : [];
+  const tagOpts = trigger?.type === 'user' ? options.filter((o) => o._kind === 'tag') : [];
+
   return (
     <div className="msg-autocomplete-wrap">
       {isPopupOpen && (
         <div
           className="msg-autocomplete-popup"
           role="listbox"
-          aria-label={trigger?.type === 'user' ? 'Kullanıcı önerileri' : 'İş öğesi önerileri'}
+          aria-label={trigger?.type === 'user' ? 'Kullanıcı ve etiket önerileri' : 'İş öğesi önerileri'}
         >
           <div className="msg-autocomplete-head">
             {trigger?.type === 'user' ? (
               <>
                 <IconAtSign width={13} height={13} />
-                <span>Kullanıcı etiketle (otomatik CC eklenir)</span>
+                <span>Kişi veya unvan grubu etiketle (otomatik CC eklenir)</span>
               </>
             ) : (
               <>
@@ -254,12 +303,145 @@ function MentionAwareTextarea({
             <div className="msg-autocomplete-empty">Aranıyor...</div>
           ) : options.length === 0 ? (
             <div className="msg-autocomplete-empty">Eşleşen kayıt bulunamadı</div>
+          ) : trigger?.type === 'user' ? (
+            <>
+              {userOpts.length > 0 && (
+                <>
+                  <div className="msg-ac-section-label">Kişiler (İsim + Unvan)</div>
+                  {userOpts.map((opt) => {
+                    const idx = options.indexOf(opt);
+                    const isSelected = idx === activeIndex;
+                    return (
+                      <button
+                        key={`user-${opt.id}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`msg-autocomplete-item ${isSelected ? 'is-active' : ''}`}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          selectOption(opt);
+                        }}
+                      >
+                        <span className="msg-ac-avatar">{getInitials(opt.fullName, opt.username)}</span>
+                        <span className="msg-ac-main">
+                          <span className="msg-ac-name-row">
+                            <strong>{opt.fullName}</strong>
+                            <TagBadges tags={opt.tags} max={2} compact />
+                          </span>
+                          <small>
+                            @{opt.username}
+                            {opt.teamName ? ` · ${opt.teamName}` : ''}
+                          </small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+              {deptOpts.length > 0 && (
+                <>
+                  <div className="msg-ac-section-label">Departmanlar</div>
+                  {deptOpts.map((opt) => {
+                    const idx = options.indexOf(opt);
+                    const isSelected = idx === activeIndex;
+                    return (
+                      <button
+                        key={`dept-${opt.id}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`msg-autocomplete-item ${isSelected ? 'is-active' : ''}`}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          selectOption(opt);
+                        }}
+                      >
+                        <span className="msg-ac-tag-icon" style={{ borderColor: opt.color || '#0078D4', color: opt.color || '#0078D4' }}>
+                          <IconBuilding width={12} height={12} />
+                        </span>
+                        <span className="msg-ac-main">
+                          <strong>@{opt.name} ({opt.memberCount ?? 0} kişi)</strong>
+                          <small>Departman ve alt birimlerindeki aktif çalışanlar eklenir</small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+              {roleOpts.length > 0 && (
+                <>
+                  <div className="msg-ac-section-label">Rol Grupları</div>
+                  {roleOpts.map((opt) => {
+                    const idx = options.indexOf(opt);
+                    const isSelected = idx === activeIndex;
+                    return (
+                      <button
+                        key={`role-${opt.id}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`msg-autocomplete-item ${isSelected ? 'is-active' : ''}`}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          selectOption(opt);
+                        }}
+                      >
+                        <span className="msg-ac-tag-icon" style={{ borderColor: opt.color || '#0078D4', color: opt.color || '#0078D4' }}>
+                          <IconShield width={12} height={12} />
+                        </span>
+                        <span className="msg-ac-main">
+                          <strong>@{opt.name} · Lv {opt.hierarchyLevel ?? '-'} ({opt.memberCount ?? 0} kişi)</strong>
+                          <small>Bu roldeki tüm aktif çalışanlar konuya eklenir</small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+              {tagOpts.length > 0 && (
+                <>
+                  <div className="msg-ac-section-label">Unvan / Etiket Grubu</div>
+                  {tagOpts.map((opt) => {
+                    const idx = options.indexOf(opt);
+                    const isSelected = idx === activeIndex;
+                    return (
+                      <button
+                        key={`tag-${opt.id}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`msg-autocomplete-item ${isSelected ? 'is-active' : ''}`}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          selectOption(opt);
+                        }}
+                      >
+                        <span
+                          className="msg-ac-tag-icon"
+                          style={{
+                            borderColor: opt.color || '#0078D4',
+                            color: opt.color || '#0078D4',
+                          }}
+                        >
+                          <IconAtSign width={12} height={12} />
+                        </span>
+                        <span className="msg-ac-main">
+                          <strong>@{opt.name} ({opt.memberCount} kişi)</strong>
+                          <small>Gruptaki tüm aktif kişiler konuya dahil edilir</small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+            </>
           ) : (
             options.map((opt, idx) => {
               const isSelected = idx === activeIndex;
               return (
                 <button
-                  key={`${trigger.type}-${opt.id}`}
+                  key={`workitem-${opt.id}`}
                   type="button"
                   role="option"
                   aria-selected={isSelected}
@@ -269,33 +451,18 @@ function MentionAwareTextarea({
                     selectOption(opt);
                   }}
                 >
-                  {trigger.type === 'user' ? (
-                    <>
-                      <span className="msg-ac-avatar">{getInitials(opt.fullName, opt.username)}</span>
-                      <span className="msg-ac-main">
-                        <strong>{opt.fullName}</strong>
-                        <small>
-                          @{opt.username}
-                          {opt.teamName ? ` · ${opt.teamName}` : ''}
-                        </small>
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className={`msg-ac-wi-icon type-${String(opt.type || 'Task').toLowerCase()}`}>
-                        <WorkItemTypeIcon type={opt.type} />
-                      </span>
-                      <span className="msg-ac-main">
-                        <strong>
-                          {opt.displayCode} · {opt.title}
-                        </strong>
-                        <small>
-                          {opt.teamName ? `${opt.teamName} · ` : ''}
-                          {opt.status}
-                        </small>
-                      </span>
-                    </>
-                  )}
+                  <span className={`msg-ac-wi-icon type-${String(opt.type || 'Task').toLowerCase()}`}>
+                    <WorkItemTypeIcon type={opt.type} />
+                  </span>
+                  <span className="msg-ac-main">
+                    <strong>
+                      {opt.displayCode} · {opt.title}
+                    </strong>
+                    <small>
+                      {opt.teamName ? `${opt.teamName} · ` : ''}
+                      {opt.status}
+                    </small>
+                  </span>
                 </button>
               );
             })
@@ -419,6 +586,7 @@ function RecipientPicker({ label, inputId, selectedUsers, onAdd, onRemove, exclu
 
 export default function MessagesView() {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [folder, setFolder] = useState('inbox'); // 'inbox' | 'cc' | 'sent'
   const [search, setSearch] = useState('');
   const [threads, setThreads] = useState([]);
@@ -435,6 +603,9 @@ export default function MessagesView() {
   // Quick reply state
   const [replyText, setReplyText] = useState('');
   const [replyMentionIds, setReplyMentionIds] = useState([]);
+  const [replyMentionTags, setReplyMentionTags] = useState([]);
+  const [replyMentionDepts, setReplyMentionDepts] = useState([]);
+  const [replyMentionRoles, setReplyMentionRoles] = useState([]);
   const [replyWorkItemIds, setReplyWorkItemIds] = useState([]);
   const [isReplying, setIsReplying] = useState(false);
   const [replyError, setReplyError] = useState('');
@@ -446,6 +617,9 @@ export default function MessagesView() {
   const [composeSubject, setComposeSubject] = useState('');
   const [composeBody, setComposeBody] = useState('');
   const [composeMentionIds, setComposeMentionIds] = useState([]);
+  const [composeMentionTags, setComposeMentionTags] = useState([]);
+  const [composeMentionDepts, setComposeMentionDepts] = useState([]);
+  const [composeMentionRoles, setComposeMentionRoles] = useState([]);
   const [composeWorkItemIds, setComposeWorkItemIds] = useState([]);
   const [isSending, setIsSending] = useState(false);
   const [composeError, setComposeError] = useState('');
@@ -537,12 +711,34 @@ export default function MessagesView() {
     return () => document.removeEventListener('keydown', onEsc);
   }, [isComposeOpen, isSending]);
 
+  useEffect(() => {
+    if (searchParams.get('compose') === '1') {
+      setToUsers([]);
+      setCcUsers([]);
+      setComposeSubject('');
+      setComposeBody('');
+      setComposeMentionIds([]);
+      setComposeMentionTags([]);
+      setComposeMentionDepts([]);
+      setComposeMentionRoles([]);
+      setComposeWorkItemIds([]);
+      setComposeError('');
+      setIsComposeOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('compose');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
   const handleOpenCompose = () => {
     setToUsers([]);
     setCcUsers([]);
     setComposeSubject('');
     setComposeBody('');
     setComposeMentionIds([]);
+    setComposeMentionTags([]);
+    setComposeMentionDepts([]);
+    setComposeMentionRoles([]);
     setComposeWorkItemIds([]);
     setComposeError('');
     setIsComposeOpen(true);
@@ -552,10 +748,16 @@ export default function MessagesView() {
     if (e) e.preventDefault();
     if (isSending) return;
 
+    const mentionedTagIds = composeMentionTags.map((t) => t.id);
+    const mentionedDepartmentIds = composeMentionDepts.map((d) => d.id);
+    const mentionedRoleDefinitionIds = composeMentionRoles.map((r) => r.id);
     const validationError = validateMessageDraft({
       subject: composeSubject,
       body: composeBody,
       toUserIds: toUsers.map((u) => u.id),
+      mentionedTagIds,
+      mentionedDepartmentIds,
+      mentionedRoleDefinitionIds,
       requireSubject: true,
     });
     if (validationError) {
@@ -572,6 +774,9 @@ export default function MessagesView() {
         ccUserIds: ccUsers.map((u) => u.id),
         body: composeBody.trim(),
         mentionedUserIds: composeMentionIds,
+        mentionedTagIds,
+        mentionedDepartmentIds,
+        mentionedRoleDefinitionIds,
         linkedWorkItemIds: composeWorkItemIds,
       });
       if (res?.unreadCount) {
@@ -610,10 +815,16 @@ export default function MessagesView() {
       const res = await messagesApi.reply(activeThread.id, {
         body: replyText.trim(),
         mentionedUserIds: replyMentionIds,
+        mentionedTagIds: replyMentionTags.map((t) => t.id),
+        mentionedDepartmentIds: replyMentionDepts.map((d) => d.id),
+        mentionedRoleDefinitionIds: replyMentionRoles.map((r) => r.id),
         linkedWorkItemIds: replyWorkItemIds,
       });
       setReplyText('');
       setReplyMentionIds([]);
+      setReplyMentionTags([]);
+      setReplyMentionDepts([]);
+      setReplyMentionRoles([]);
       setReplyWorkItemIds([]);
       if (res?.unreadCount) {
         setUnreadCounts(res.unreadCount);
@@ -922,8 +1133,14 @@ export default function MessagesView() {
                           body={m.body}
                           linkedWorkItems={m.linkedWorkItems || []}
                           mentionedUsers={m.mentionedUsers || []}
+                          mentionedTags={m.mentionedTags || []}
                           onPreviewWorkItem={handlePreviewWorkItem}
                         />
+                      )}
+                      {Array.isArray(m.mentionedTags) && m.mentionedTags.length > 0 && (
+                        <div className="msg-bubble-tags">
+                          <TagBadges tags={m.mentionedTags} max={6} compact prefixAt />
+                        </div>
                       )}
                     </article>
                   );
@@ -938,6 +1155,24 @@ export default function MessagesView() {
                     <span>{replyError}</span>
                   </div>
                 )}
+                {replyMentionTags.length > 0 && (
+                  <div className="msg-selected-tags-row">
+                    <span className="msg-part-label">Etiket Grupları:</span>
+                    {replyMentionTags.map((tg) => (
+                      <span key={tg.id} className="msg-chip" style={{ borderColor: tg.color || '#0078D4' }}>
+                        <span>@{tg.name} ({tg.memberCount} kişi)</span>
+                        <button
+                          type="button"
+                          className="msg-chip-remove"
+                          aria-label={`${tg.name} kaldır`}
+                          onClick={() => setReplyMentionTags((prev) => prev.filter((x) => x.id !== tg.id))}
+                        >
+                          <IconClose width={12} height={12} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <MentionAwareTextarea
                   id="msg-reply-input"
                   value={replyText}
@@ -945,9 +1180,18 @@ export default function MessagesView() {
                   rows={3}
                   disabled={isReplying}
                   ariaLabel="Yanıt metni"
-                  placeholder="Yanıtınızı yazın... (@ ile kullanıcı, # ile iş öğesi etiketleyin)"
+                  placeholder="Yanıtınızı yazın... (@ ile kişi/unvan grubu, # ile iş öğesi etiketleyin)"
                   onSelectMentionUser={(u) =>
                     setReplyMentionIds((prev) => (prev.includes(u.id) ? prev : [...prev, u.id]))
+                  }
+                  onSelectMentionTag={(tg) =>
+                    setReplyMentionTags((prev) => (prev.some((x) => x.id === tg.id) ? prev : [...prev, tg]))
+                  }
+                  onSelectMentionDept={(d) =>
+                    setReplyMentionDepts((prev) => (prev.some((x) => x.id === d.id) ? prev : [...prev, d]))
+                  }
+                  onSelectMentionRole={(r) =>
+                    setReplyMentionRoles((prev) => (prev.some((x) => x.id === r.id) ? prev : [...prev, r]))
                   }
                   onSelectWorkItem={(wi) =>
                     setReplyWorkItemIds((prev) => (prev.includes(wi.id) ? prev : [...prev, wi.id]))
@@ -956,7 +1200,7 @@ export default function MessagesView() {
                 />
                 <div className="msg-reply-actions">
                   <span className="msg-hint">
-                    <code>@kullanici</code> otomatik CC ekler · <code>#Story-1</code> önizleme bağlantısı oluşturur
+                    <code>@kullanici</code> veya <code>@Unvan</code> otomatik CC ekler · <code>#Story-1</code> önizleme bağlantısı oluşturur
                   </span>
                   <div className="msg-reply-right">
                     <span className="msg-char-count">
@@ -1051,6 +1295,24 @@ export default function MessagesView() {
                 <label htmlFor="compose-body" className="msg-field-label">
                   Mesaj İçeriği
                 </label>
+                {composeMentionTags.length > 0 && (
+                  <div className="msg-selected-tags-row">
+                    <span className="msg-part-label">Etiket Grupları (Dahil Edilecek):</span>
+                    {composeMentionTags.map((tg) => (
+                      <span key={tg.id} className="msg-chip" style={{ borderColor: tg.color || '#0078D4' }}>
+                        <span>@{tg.name} ({tg.memberCount} kişi)</span>
+                        <button
+                          type="button"
+                          className="msg-chip-remove"
+                          aria-label={`${tg.name} kaldır`}
+                          onClick={() => setComposeMentionTags((prev) => prev.filter((x) => x.id !== tg.id))}
+                        >
+                          <IconClose width={12} height={12} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <MentionAwareTextarea
                   id="compose-body"
                   value={composeBody}
@@ -1058,9 +1320,18 @@ export default function MessagesView() {
                   rows={7}
                   disabled={isSending}
                   ariaLabel="Yeni mesaj içeriği"
-                  placeholder="Mesajınızı yazın... (@kullanici veya #Story-1 referanslarını kullanabilirsiniz)"
+                  placeholder="Mesajınızı yazın... (@kullanici, @Backend veya #Story-1 referanslarını kullanabilirsiniz)"
                   onSelectMentionUser={(u) =>
                     setComposeMentionIds((prev) => (prev.includes(u.id) ? prev : [...prev, u.id]))
+                  }
+                  onSelectMentionTag={(tg) =>
+                    setComposeMentionTags((prev) => (prev.some((x) => x.id === tg.id) ? prev : [...prev, tg]))
+                  }
+                  onSelectMentionDept={(d) =>
+                    setComposeMentionDepts((prev) => (prev.some((x) => x.id === d.id) ? prev : [...prev, d]))
+                  }
+                  onSelectMentionRole={(r) =>
+                    setComposeMentionRoles((prev) => (prev.some((x) => x.id === r.id) ? prev : [...prev, r]))
                   }
                   onSelectWorkItem={(wi) =>
                     setComposeWorkItemIds((prev) => (prev.includes(wi.id) ? prev : [...prev, wi.id]))

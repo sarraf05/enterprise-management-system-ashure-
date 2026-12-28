@@ -24,12 +24,13 @@ export function normalizeWorkItemTypePrefix(type) {
  * Splits plain text into safe renderable JSX tokens.
  * Untrusted HTML tags (<script>, <img onerror=...>) remain literal 'text' tokens.
  */
-export function parseMessageBodyTokens(body, linkedWorkItems = [], mentionedUsers = []) {
+export function parseMessageBodyTokens(body, linkedWorkItems = [], mentionedUsers = [], mentionedTags = []) {
   const text = typeof body === 'string' ? body : '';
   if (!text) return [];
 
   const wiList = Array.isArray(linkedWorkItems) ? linkedWorkItems : [];
   const userList = Array.isArray(mentionedUsers) ? mentionedUsers : [];
+  const tagList = Array.isArray(mentionedTags) ? mentionedTags : [];
 
   const wiByKey = new Map();
   for (const wi of wiList) {
@@ -44,6 +45,13 @@ export function parseMessageBodyTokens(body, linkedWorkItems = [], mentionedUser
   for (const u of userList) {
     if (u?.username) {
       userByUsername.set(String(u.username).toLowerCase(), u);
+    }
+  }
+
+  const tagByName = new Map();
+  for (const tg of tagList) {
+    if (tg?.name) {
+      tagByName.set(String(tg.name).toLowerCase(), tg);
     }
   }
 
@@ -69,13 +77,23 @@ export function parseMessageBodyTokens(body, linkedWorkItems = [], mentionedUser
     }
 
     if (raw.startsWith('@')) {
-      const username = raw.slice(1);
-      tokens.push({
-        type: 'mention',
-        value: raw,
-        username,
-        user: userByUsername.get(username.toLowerCase()) || null,
-      });
+      const key = raw.slice(1);
+      const matchedUser = userByUsername.get(key.toLowerCase()) || null;
+      const matchedTag = !matchedUser ? (tagByName.get(key.toLowerCase()) || null) : null;
+      if (matchedTag) {
+        tokens.push({
+          type: 'tag-mention',
+          value: raw,
+          tag: matchedTag,
+        });
+      } else {
+        tokens.push({
+          type: 'mention',
+          value: raw,
+          username: key,
+          user: matchedUser,
+        });
+      }
     } else {
       const wiMatch = WORK_ITEM_TOKEN_RE.exec(raw);
       if (wiMatch) {
@@ -147,7 +165,15 @@ export function applyAutocompleteInsertion(text, trigger, insertToken) {
   };
 }
 
-export function validateMessageDraft({ subject = '', body = '', toUserIds = [], requireSubject = true }) {
+export function validateMessageDraft({
+  subject = '',
+  body = '',
+  toUserIds = [],
+  mentionedTagIds = [],
+  mentionedDepartmentIds = [],
+  mentionedRoleDefinitionIds = [],
+  requireSubject = true,
+}) {
   const cleanSubject = String(subject || '').trim();
   const cleanBody = String(body || '').trim();
   if (requireSubject) {
@@ -155,8 +181,12 @@ export function validateMessageDraft({ subject = '', body = '', toUserIds = [], 
     if (cleanSubject.length > MESSAGE_SUBJECT_MAX) {
       return `Konu başlığı en fazla ${MESSAGE_SUBJECT_MAX} karakter olabilir.`;
     }
-    if (!Array.isArray(toUserIds) || toUserIds.length === 0) {
-      return 'En az bir alıcı (Kime / To) seçmelisiniz.';
+    const hasTo = Array.isArray(toUserIds) && toUserIds.length > 0;
+    const hasTag = Array.isArray(mentionedTagIds) && mentionedTagIds.length > 0;
+    const hasDept = Array.isArray(mentionedDepartmentIds) && mentionedDepartmentIds.length > 0;
+    const hasRole = Array.isArray(mentionedRoleDefinitionIds) && mentionedRoleDefinitionIds.length > 0;
+    if (!hasTo && !hasTag && !hasDept && !hasRole) {
+      return 'En az bir alıcı (Kime / To) veya bir departman / rol / etiket grubu seçmelisiniz.';
     }
   }
   if (!cleanBody) return 'Mesaj içeriği boş olamaz.';

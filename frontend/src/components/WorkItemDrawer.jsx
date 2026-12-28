@@ -23,6 +23,7 @@ import {
   getActivityFieldLabel,
 } from '../utils/hierarchy';
 import { MAX_DEPENDENCY_DESC_LENGTH, getCharCounterClass } from './DependencyLinesEditor';
+import { TagBadges } from './TagSelector';
 import { useAuth } from '../context/AuthContext';
 import './WorkItemDrawer.css';
 
@@ -598,6 +599,19 @@ export default function WorkItemDrawer({
                     </option>
                   ))}
                 </select>
+                {(() => {
+                  const matchedMember = (Array.isArray(teamMembers) ? teamMembers : []).find(
+                    (m) => String(m.id) === String(assigneeUserId)
+                  );
+                  const tagsToShow = matchedMember?.tags || (
+                    Number(liveItem?.assigneeUserId) === Number(assigneeUserId) ? liveItem?.assigneeTags : []
+                  );
+                  return Array.isArray(tagsToShow) && tagsToShow.length > 0 ? (
+                    <div style={{ marginTop: 6 }}>
+                      <TagBadges tags={tagsToShow} max={4} compact />
+                    </div>
+                  ) : null;
+                })()}
               </div>
             </>
           )}
