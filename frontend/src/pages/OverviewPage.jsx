@@ -62,7 +62,6 @@ export default function OverviewPage() {
           <div className="overview-meta">
             <span className="role-level-chip">
               <span>{roleName}</span>
-              <span className="tabular-nums">· Lv {hierarchyLevel}</span>
             </span>
             <span className="dept-chip">
               <IconBuilding width={12} height={12} />

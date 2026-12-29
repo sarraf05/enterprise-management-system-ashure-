@@ -76,9 +76,9 @@ export default function ProfilePage() {
           <div>
             <div className="prof-name-row">
               <strong>{user?.fullName || user?.username}</strong>
-              <span className="role-level-chip tabular-nums">
+              <span className="role-level-chip">
                 {isPatron && <IconCrown width={12} height={12} style={{ color: '#D97706' }} />}
-                <span>{roleName} · Lv {hierarchyLevel}</span>
+                <span>{roleName}</span>
               </span>
             </div>
             <div className="prof-meta-line">

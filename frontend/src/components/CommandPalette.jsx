@@ -101,7 +101,7 @@ export default function CommandPalette({ open, onClose }) {
           key: `user-${u.id}`,
           group: 'Çalışanlar',
           label: u.fullName || u.username,
-          sub: u.roleName ? `${u.roleName} · Lv ${u.hierarchyLevel ?? '-'}` : `@${u.username}`,
+          sub: u.roleName || `@${u.username}`,
           path: canManageUsers ? `/users?search=${encodeURIComponent(u.username || '')}` : '/org-chart',
           icon: <IconUser width={15} height={15} />,
         }))

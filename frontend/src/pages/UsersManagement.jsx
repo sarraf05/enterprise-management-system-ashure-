@@ -618,13 +618,12 @@ export default function UsersManagement() {
             <table className="um-table">
               <thead>
                 <tr>
-                  <th>Kullanıcı</th>
-                  <th>Rol</th>
+                  <th>Çalışan</th>
+                  <th>Rol & Departman</th>
                   <th>Ekip</th>
-                  <th>Günlük Limit</th>
-                  <th>Durum</th>
-                  <th>Granüler Yetkiler (Member)</th>
-                  <th>İşlemler</th>
+                  <th>Limit</th>
+                  <th>Yetkiler</th>
+                  <th style={{ textAlign: 'right' }}>İşlem</th>
                 </tr>
               </thead>
               <tbody>
@@ -663,21 +662,29 @@ export default function UsersManagement() {
                           {u.email ? ` · ${u.email}` : ' · E-posta bekleniyor'}
                           {u.title ? ` · ${u.title}` : ''}
                         </div>
+                        {(!u.isActive || u.mustChangePassword || u.profileCompleted === false) && (
+                          <div className="um-status-inline-row">
+                            {!u.isActive && (
+                              <span className="um-status-text--inactive">Pasif</span>
+                            )}
+                            {(u.mustChangePassword || u.profileCompleted === false) && (
+                              <span className="um-status-text--pending">İlk giriş bekleniyor</span>
+                            )}
+                          </div>
+                        )}
                         {isPatron && u.lastModified && (
                           <div className="um-last-mod-line">
                             <IconHistory width={11} height={11} />
                             <span>
-                              Son güncelleyen: {u.lastModified.actorName} ({u.lastModified.actorRole || 'Patron'}) ·{' '}
-                              {formatRelativeMeta(u.lastModified.createdAt)}
+                              Son: {u.lastModified.actorName} · {formatRelativeMeta(u.lastModified.createdAt)}
                             </span>
                           </div>
                         )}
                       </td>
                       <td>
-                        <span className={`um-role-badge um-role-badge--${u.role.toLowerCase()} tabular-nums`}>
+                        <span className={`um-role-badge um-role-badge--${u.role.toLowerCase()}`}>
                           <IconShield width={12} height={12} />
                           <span>{u.roleName || ROLE_LABELS[u.role] || u.role}</span>
-                          {u.hierarchyLevel ? <span>· Lv {u.hierarchyLevel}</span> : null}
                         </span>
                         {Array.isArray(u.departments) && u.departments.length > 0 && (
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
@@ -753,16 +760,6 @@ export default function UsersManagement() {
                               </button>
                             )}
                           </div>
-                        )}
-                      </td>
-                      <td>
-                        <div>
-                          <span className={`um-status-pill ${u.isActive ? 'um-status-pill--active' : 'um-status-pill--inactive'}`}>
-                            {u.isActive ? 'Aktif' : 'Pasif'}
-                          </span>
-                        </div>
-                        {(u.mustChangePassword || u.profileCompleted === false) && (
-                          <span className="um-mcp-pill">İlk Giriş / Profil Bekliyor</span>
                         )}
                       </td>
                       <td>
@@ -846,7 +843,7 @@ export default function UsersManagement() {
                 })}
                 {users.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="um-empty">Kayıtlı kullanıcı bulunamadı.</td>
+                    <td colSpan={6} className="um-empty">Kayıtlı kullanıcı bulunamadı.</td>
                   </tr>
                 )}
               </tbody>
@@ -986,7 +983,7 @@ export default function UsersManagement() {
 
             <div className="form-row-two">
               <div className="form-group">
-                <label htmlFor="u-role">Organizasyon Rolü & Seviye</label>
+                <label htmlFor="u-role">Organizasyon Rolü</label>
                 {orgRoles.length > 0 ? (
                   <select
                     id="u-role"
@@ -1004,7 +1001,7 @@ export default function UsersManagement() {
                       .filter((r) => isPatron || Number(r.hierarchyLevel) < hierarchyLevel)
                       .map((r) => (
                         <option key={r.id} value={r.id}>
-                          {r.name} · Lv {r.hierarchyLevel}
+                          {r.name}
                         </option>
                       ))}
                   </select>

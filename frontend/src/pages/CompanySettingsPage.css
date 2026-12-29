@@ -192,30 +192,32 @@
 }
 
 .cset-table-wrap {
+  width: 100%;
   overflow-x: auto;
 }
 
 .cset-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.84rem;
+  font-size: 0.83rem;
 }
 
 .cset-table th {
   text-align: left;
-  padding: 10px 12px;
-  font-size: 0.74rem;
+  padding: 9px 10px;
+  font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #64748B;
-  border-bottom: 1px solid #E2E8F0;
+  color: #5A687A;
+  background: #F6F8FB;
+  border-bottom: 1px solid var(--color-border);
   white-space: nowrap;
 }
 
 .cset-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid #F1F5F9;
+  padding: 10px 10px;
+  border-bottom: 1px solid #EEF1F6;
   color: #1E293B;
 }
 

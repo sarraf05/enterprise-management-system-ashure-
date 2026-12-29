@@ -523,7 +523,7 @@ export default function DependenciesView({
                   <option value="">Ortak iş gönderilecek rolü seçiniz...</option>
                   {orgRoles.map((r) => (
                     <option key={r.id} value={r.id}>
-                      {r.name} · Lv {r.hierarchyLevel}
+                      {r.name}
                     </option>
                   ))}
                 </select>

@@ -859,7 +859,7 @@ export default function UserManageModal({
               <div className="umm-section-card">
                 <div className="form-group" style={{ marginBottom: 12 }}>
                   <label htmlFor="umm-role">
-                    Organizasyon Rolü & Seviye
+                    Organizasyon Rolü
                     {!isPatron && (
                       <span className="umm-patron-badge" style={{ marginLeft: 6 }}>
                         Üst rol atanamaz
@@ -884,7 +884,7 @@ export default function UserManageModal({
                         .filter((r) => isPatron || Number(r.hierarchyLevel) < actorLv)
                         .map((r) => (
                           <option key={r.id} value={r.id}>
-                            {r.name} · Lv {r.hierarchyLevel} ({r.scopeType})
+                            {r.name}
                           </option>
                         ))}
                     </select>

@@ -142,6 +142,28 @@ export default function AppShell({ children }) {
     setIsAvatarOpen(false);
   }, [location.pathname, location.search]);
 
+  // Close mobile drawer automatically when resizing to desktop width or pressing Escape
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth > 960) {
+        setMobileOpen(false);
+      }
+    };
+    const onEsc = (e) => {
+      if (e.key === 'Escape') {
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    if (mobileOpen) {
+      document.addEventListener('keydown', onEsc);
+    }
+    return () => {
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [mobileOpen]);
+
   const loadNotifications = useCallback(async (silent = false) => {
     if (!user?.id) return;
     if (!silent) setNotifLoading(true);
@@ -307,23 +329,26 @@ export default function AppShell({ children }) {
     return location.pathname === path;
   };
 
+  const isSidebarCollapsedView = collapsed && !mobileOpen;
+
   const navLinkItem = ({ to, label, icon, badge = 0, active, sublabel }) => {
     const content = (
       <Link
         to={to}
         className={`shell-nav-link ${active ? 'active' : ''}`}
         aria-current={active ? 'page' : undefined}
+        onClick={() => setMobileOpen(false)}
       >
         <span className="shell-nav-icon">{icon}</span>
-        {!collapsed && <span className="shell-nav-label">{label}</span>}
+        {!isSidebarCollapsedView && <span className="shell-nav-label">{label}</span>}
         {badge > 0 && (
-          <span className={`shell-nav-badge tabular-nums ${collapsed ? 'compact' : ''}`}>
+          <span className={`shell-nav-badge tabular-nums ${isSidebarCollapsedView ? 'compact' : ''}`}>
             {badge > 99 ? '99+' : badge}
           </span>
         )}
       </Link>
     );
-    if (collapsed && !mobileOpen) {
+    if (isSidebarCollapsedView) {
       return (
         <PortalTooltip label={label} sublabel={sublabel} side="right" className="shell-tooltip-full">
           {content}
@@ -384,8 +409,6 @@ export default function AppShell({ children }) {
       : []),
   ];
 
-  const isSidebarCollapsedView = collapsed && !mobileOpen;
-
   return (
     <div className="app">
       {/* Mobile backdrop */}
@@ -403,27 +426,54 @@ export default function AppShell({ children }) {
         aria-label="Ana menü"
       >
         <div className="shell-brand-area">
-          <Link to="/" className="shell-brand">
-            <div className="shell-brand-logo">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                <rect x="3" y="3" width="8" height="8" rx="2" fill="#FFFFFF" />
-                <rect x="13" y="3" width="8" height="8" rx="2" fill="#E0F2FE" fillOpacity="0.88" />
-                <rect x="3" y="13" width="8" height="8" rx="2" fill="#7DD3FC" fillOpacity="0.88" />
-                <rect x="13" y="13" width="8" height="8" rx="2" fill="#38BDF8" />
-              </svg>
-            </div>
-            {!isSidebarCollapsedView && (
+          {isSidebarCollapsedView ? (
+            <PortalTooltip label="Menüyü Genişlet" sublabel="Ctrl+B" side="right" className="shell-tooltip-full">
+              <button
+                type="button"
+                className="shell-brand shell-brand-btn"
+                onClick={toggleCollapsed}
+                aria-label="Yan menüyü aç"
+              >
+                <div className="shell-brand-logo">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                    <rect x="3" y="3" width="8" height="8" rx="2" fill="#FFFFFF" />
+                    <rect x="13" y="3" width="8" height="8" rx="2" fill="#E0F2FE" fillOpacity="0.88" />
+                    <rect x="3" y="13" width="8" height="8" rx="2" fill="#7DD3FC" fillOpacity="0.88" />
+                    <rect x="13" y="13" width="8" height="8" rx="2" fill="#38BDF8" />
+                  </svg>
+                </div>
+              </button>
+            </PortalTooltip>
+          ) : (
+            <Link to="/" className="shell-brand" onClick={() => setMobileOpen(false)}>
+              <div className="shell-brand-logo">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                  <rect x="3" y="3" width="8" height="8" rx="2" fill="#FFFFFF" />
+                  <rect x="13" y="3" width="8" height="8" rx="2" fill="#E0F2FE" fillOpacity="0.88" />
+                  <rect x="3" y="13" width="8" height="8" rx="2" fill="#7DD3FC" fillOpacity="0.88" />
+                  <rect x="13" y="13" width="8" height="8" rx="2" fill="#38BDF8" />
+                </svg>
+              </div>
               <div className="shell-brand-meta">
                 <span className="shell-brand-name">ASHURE</span>
                 <span className="shell-brand-org" title={`${user?.organizationName || ''} · ${companyTypeLabel}`}>
                   {user?.organizationName || 'Kurumsal Alan'}
                 </span>
               </div>
-            )}
-          </Link>
+            </Link>
+          )}
 
           {mobileOpen && (
-            <button type="button" className="icon-btn shell-mobile-close" onClick={() => setMobileOpen(false)} aria-label="Menüyü kapat">
+            <button
+              type="button"
+              className="icon-btn shell-mobile-close"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setMobileOpen(false);
+              }}
+              aria-label="Menüyü kapat"
+            >
               <IconClose width={18} height={18} />
             </button>
           )}
@@ -738,7 +788,6 @@ export default function AppShell({ children }) {
               <span className="shell-avatar-meta">
                 {isPatron && <IconCrown width={12} height={12} style={{ color: '#D97706' }} />}
                 <span>{roleName}</span>
-                <span className="tabular-nums">· Lv {hierarchyLevel}</span>
               </span>
               {user?.organizationName && (
                 <span className="shell-avatar-org">{user.organizationName} · {companyTypeLabel}</span>

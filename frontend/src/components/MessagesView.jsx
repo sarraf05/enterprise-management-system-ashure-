@@ -391,7 +391,7 @@ function MentionAwareTextarea({
                           <IconShield width={12} height={12} />
                         </span>
                         <span className="msg-ac-main">
-                          <strong>@{opt.name} · Lv {opt.hierarchyLevel ?? '-'} ({opt.memberCount ?? 0} kişi)</strong>
+                          <strong>@{opt.name} ({opt.memberCount ?? 0} kişi)</strong>
                           <small>Bu roldeki tüm aktif çalışanlar konuya eklenir</small>
                         </span>
                       </button>

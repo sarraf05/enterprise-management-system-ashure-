@@ -1,0 +1,34 @@
+.ash-3d-mount {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.ash-3d-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 65% 45%, #122640 0%, #07101e 72%);
+}
+
+.ash-3d-fallback--obsidian {
+  background: radial-gradient(circle at 65% 45%, #1c222d 0%, #05070b 72%);
+}
+
+.ash-3d-fallback--light {
+  background: radial-gradient(circle at 65% 45%, #ffffff 0%, #e6edf5 72%);
+}
+
+.ash-3d-fallback-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 48px 48px;
+}

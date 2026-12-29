@@ -1008,6 +1008,463 @@ function initDatabase() {
 
 const db = initDatabase();
 
+function seedDemoWorkspace(database) {
+  try {
+    const org1 = database.prepare('SELECT Id, Name FROM Organizations WHERE Id = 1').get();
+    if (!org1) return;
+
+    const existingUsers = database
+      .prepare('SELECT COUNT(*) AS count FROM Users WHERE OrganizationId = 1')
+      .get();
+    if (existingUsers && Number(existingUsers.count) > 0) return;
+
+    const demoPassword =
+      (process.env.DEMO_SEED_PASSWORD && String(process.env.DEMO_SEED_PASSWORD).trim()) ||
+      'DemoAshure2026!';
+    const pwHash = hashPassword(demoPassword);
+
+    const roleByCode = new Map();
+    for (const r of database
+      .prepare('SELECT Id, Code, HierarchyLevel FROM RoleDefinitions WHERE OrganizationId = 1')
+      .all()) {
+      roleByCode.set(r.Code, r);
+    }
+    const patronRole = roleByCode.get('PATRON');
+    const leaderRole = roleByCode.get('TEAM_LEADER');
+    const seniorRole = roleByCode.get('SENIOR');
+    const memberRole = roleByCode.get('MEMBER');
+
+    const deptByName = new Map();
+    for (const d of database
+      .prepare('SELECT Id, Name FROM Departments WHERE OrganizationId = 1')
+      .all()) {
+      deptByName.set(d.Name, Number(d.Id));
+    }
+
+    const coreTeam = database
+      .prepare('SELECT Id FROM Teams WHERE OrganizationId = 1 AND Name = ? LIMIT 1')
+      .get('Core Yazılım Ekibi');
+    const designTeam = database
+      .prepare('SELECT Id FROM Teams WHERE OrganizationId = 1 AND Name = ? LIMIT 1')
+      .get('Ürün ve Arayüz Tasarımı');
+
+    if (!coreTeam) return;
+
+    database.exec('BEGIN IMMEDIATE TRANSACTION;');
+    try {
+      // Rename default org cleanly for demo clarity
+      database
+        .prepare("UPDATE Organizations SET Name = 'ASHURE Demo Teknoloji' WHERE Id = 1")
+        .run();
+
+      const insertUser = database.prepare(`
+        INSERT INTO Users (
+          OrganizationId, TeamId, Username, Email, FullName, PasswordHash,
+          Role, RoleDefinitionId, HierarchyLevel, IsActive, MustChangePassword,
+          ProfileCompleted, DailyLimit, Title, Skills, Bio, FailedLoginAttempts, CreatedAt
+        )
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 1, ?, ?, ?, ?, 0, datetime('now'))
+      `);
+
+      const patronId = Number(
+        insertUser.run(
+          null,
+          'demo_patron',
+          'patron@ashuredemo.local',
+          'Deniz Kaya',
+          pwHash,
+          'Patron',
+          patronRole ? Number(patronRole.Id) : null,
+          100,
+          null,
+          'Kurucu & Yönetici',
+          'Yönetişim, Mimari, Strateji',
+          'ASHURE örnek organizasyon yöneticisi (Patron).'
+        ).lastInsertRowid
+      );
+
+      const leaderId = Number(
+        insertUser.run(
+          Number(coreTeam.Id),
+          'demo_lider',
+          'lider@ashuredemo.local',
+          'Kerem Aydın',
+          pwHash,
+          'Leader',
+          leaderRole ? Number(leaderRole.Id) : null,
+          leaderRole ? Number(leaderRole.HierarchyLevel) : 45,
+          6,
+          'Takım Lideri',
+          'Backend, API, Güvenlik',
+          'Core Yazılım Ekibi lideri.'
+        ).lastInsertRowid
+      );
+
+      const devId = Number(
+        insertUser.run(
+          Number(coreTeam.Id),
+          'demo_dev',
+          'dev@ashuredemo.local',
+          'Elif Demir',
+          pwHash,
+          'Member',
+          seniorRole ? Number(seniorRole.Id) : memberRole ? Number(memberRole.Id) : null,
+          seniorRole ? Number(seniorRole.HierarchyLevel) : 35,
+          5,
+          'Kıdemli Geliştirici',
+          'Node.js, React, SQLite',
+          'Core Yazılım Ekibi kıdemli geliştiricisi.'
+        ).lastInsertRowid
+      );
+
+      const designLeaderId = designTeam
+        ? Number(
+            insertUser.run(
+              Number(designTeam.Id),
+              'demo_tasarim',
+              'tasarim@ashuredemo.local',
+              'Selin Arslan',
+              pwHash,
+              'Leader',
+              leaderRole ? Number(leaderRole.Id) : null,
+              leaderRole ? Number(leaderRole.HierarchyLevel) : 45,
+              5,
+              'Ürün Tasarım Lideri',
+              'UI/UX, Tasarım Sistemi',
+              'Ürün ve Arayüz Tasarımı ekibi lideri.'
+            ).lastInsertRowid
+          )
+        : null;
+
+      // Permissions
+      const insertPerm = database.prepare(`
+        INSERT OR IGNORE INTO UserPermissions (
+          UserId, CanCreateEpic, CanCreateFeature, CanCreateUserStory,
+          CanCreateSprint, CanManageDependencies, CanViewSubordinateAudit
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
+      insertPerm.run(patronId, 1, 1, 1, 1, 1, 1);
+      insertPerm.run(leaderId, 1, 1, 1, 1, 1, 1);
+      insertPerm.run(devId, 0, 0, 1, 0, 0, 0);
+      if (designLeaderId) {
+        insertPerm.run(designLeaderId, 1, 1, 1, 1, 1, 0);
+      }
+
+      // Team memberships & team leaders
+      const insertMember = database.prepare(`
+        INSERT OR IGNORE INTO TeamMembers (OrganizationId, TeamId, UserId, RoleInTeam, AddedByUserId, JoinedAt)
+        VALUES (1, ?, ?, ?, ?, datetime('now'))
+      `);
+      insertMember.run(Number(coreTeam.Id), leaderId, 'Leader', patronId);
+      insertMember.run(Number(coreTeam.Id), devId, 'Member', patronId);
+      database
+        .prepare('UPDATE Teams SET LeaderUserId = ? WHERE Id = ? AND OrganizationId = 1')
+        .run(leaderId, Number(coreTeam.Id));
+
+      if (designTeam && designLeaderId) {
+        insertMember.run(Number(designTeam.Id), designLeaderId, 'Leader', patronId);
+        database
+          .prepare('UPDATE Teams SET LeaderUserId = ? WHERE Id = ? AND OrganizationId = 1')
+          .run(designLeaderId, Number(designTeam.Id));
+      }
+
+      // Departments
+      const insertUserDept = database.prepare(`
+        INSERT OR IGNORE INTO UserDepartments (OrganizationId, UserId, DepartmentId, IsPrimary, TitleNote, AssignedByUserId, CreatedAt)
+        VALUES (1, ?, ?, 1, ?, ?, datetime('now'))
+      `);
+      if (deptByName.has('Yazılım Geliştirme')) {
+        insertUserDept.run(patronId, deptByName.get('Yazılım Geliştirme'), 'Yönetici', patronId);
+      }
+      if (deptByName.has('Backend')) {
+        insertUserDept.run(leaderId, deptByName.get('Backend'), 'Backend Tech Lead', patronId);
+      }
+      if (deptByName.has('Frontend')) {
+        insertUserDept.run(devId, deptByName.get('Frontend'), 'Full-Stack Geliştirici', patronId);
+      }
+      if (designLeaderId && deptByName.has('UI/UX Tasarım')) {
+        insertUserDept.run(designLeaderId, deptByName.get('UI/UX Tasarım'), 'Tasarım Lideri', patronId);
+      }
+
+      // Tags
+      const insertTag = database.prepare(`
+        INSERT OR IGNORE INTO Tags (OrganizationId, Name, NormalizedName, Color, CreatedByUserId, CreatedAt)
+        VALUES (1, ?, ?, ?, ?, datetime('now'))
+      `);
+      const tagSpecs = [
+        { name: 'Backend', norm: 'backend', color: '#0078D4' },
+        { name: '3D-Secure', norm: '3d-secure', color: '#0EA5E9' },
+        { name: 'UI/UX', norm: 'ui/ux', color: '#8661C5' },
+      ];
+      const tagIds = {};
+      for (const t of tagSpecs) {
+        insertTag.run(t.name, t.norm, t.color, patronId);
+        const row = database
+          .prepare('SELECT Id FROM Tags WHERE OrganizationId = 1 AND NormalizedName = ?')
+          .get(t.norm);
+        if (row) tagIds[t.norm] = Number(row.Id);
+      }
+      const insertUserTag = database.prepare(`
+        INSERT OR IGNORE INTO UserTags (OrganizationId, UserId, TagId, AssignedByUserId, CreatedAt)
+        VALUES (1, ?, ?, ?, datetime('now'))
+      `);
+      if (tagIds['backend']) insertUserTag.run(leaderId, tagIds['backend'], patronId);
+      if (tagIds['3d-secure']) insertUserTag.run(devId, tagIds['3d-secure'], patronId);
+      if (designLeaderId && tagIds['ui/ux']) insertUserTag.run(designLeaderId, tagIds['ui/ux'], patronId);
+
+      // Enrich Core team Sprint 1 & WorkItems
+      let coreSprint = database
+        .prepare('SELECT Id FROM Sprints WHERE OrganizationId = 1 AND TeamId = ? AND IsActive = 1 LIMIT 1')
+        .get(Number(coreTeam.Id));
+      if (!coreSprint) {
+        const sId = Number(
+          database
+            .prepare(`
+              INSERT INTO Sprints (OrganizationId, TeamId, Name, StartDate, EndDate, IsActive, IsClosed)
+              VALUES (1, ?, 'Sprint 1', datetime('now'), datetime('now', '+14 days'), 1, 0)
+            `)
+            .run(Number(coreTeam.Id)).lastInsertRowid
+        );
+        coreSprint = { Id: sId };
+      }
+      const coreSprintId = Number(coreSprint.Id);
+
+      const coreFeature = database
+        .prepare("SELECT Id FROM WorkItems WHERE OrganizationId = 1 AND TeamId = ? AND Type = 'Feature' LIMIT 1")
+        .get(Number(coreTeam.Id));
+      const coreStory1 = database
+        .prepare("SELECT Id FROM WorkItems WHERE OrganizationId = 1 AND TeamId = ? AND Type = 'UserStory' LIMIT 1")
+        .get(Number(coreTeam.Id));
+
+      if (coreStory1) {
+        database
+          .prepare(`
+            UPDATE WorkItems
+            SET StoryPoints = 5, EstimatedHours = 12, Priority = 'High', Status = 'Testing', AssigneeUserId = ?
+            WHERE Id = ?
+          `)
+          .run(devId, Number(coreStory1.Id));
+      }
+
+      const existingCoreTasks = database
+        .prepare("SELECT Id FROM WorkItems WHERE OrganizationId = 1 AND TeamId = ? AND Type = 'Task'")
+        .all(Number(coreTeam.Id));
+      if (existingCoreTasks[0]) {
+        database
+          .prepare('UPDATE WorkItems SET AssigneeUserId = ?, StoryPoints = 2, Priority = ? WHERE Id = ?')
+          .run(devId, 'High', Number(existingCoreTasks[0].Id));
+      }
+
+      let story2Id = null;
+      if (coreFeature) {
+        story2Id = Number(
+          database
+            .prepare(`
+              INSERT INTO WorkItems (
+                OrganizationId, TeamId, SequenceNumber, SprintId, ParentId, Type,
+                Title, Description, AcceptanceCriteria, StoryPoints, EstimatedHours,
+                Priority, Status, AssigneeUserId, CreatedAt
+              ) VALUES (1, ?, 2, ?, ?, 'UserStory', ?, ?, ?, 4, 8, 'Medium', 'Closed', ?, datetime('now'))
+            `)
+            .run(
+              Number(coreTeam.Id),
+              coreSprintId,
+              Number(coreFeature.Id),
+              'Sipariş Özeti ve E-Fatura Ekranı',
+              'Ödeme tamamlandıktan sonra sipariş özeti ve e-arşiv fatura bilgisinin görüntülenmesi.',
+              'Kullanıcı fatura bilgilerini tek ekranda inceleyebilmeli.',
+              devId
+            ).lastInsertRowid
+        );
+
+        database
+          .prepare(`
+            INSERT INTO WorkItems (
+              OrganizationId, TeamId, SequenceNumber, SprintId, ParentId, Type,
+              Title, Description, AcceptanceCriteria, StoryPoints, EstimatedHours,
+              Priority, Status, AssigneeUserId, CreatedAt
+            ) VALUES (1, ?, 3, ?, ?, 'UserStory', ?, ?, ?, 3, 6, 'Medium', 'New', ?, datetime('now'))
+          `)
+          .run(
+            Number(coreTeam.Id),
+            coreSprintId,
+            Number(coreFeature.Id),
+            'Ödeme Hata Kodları ve Yeniden Deneme Akışı',
+            'Bankadan dönen ret kodlarının kullanıcı dostu Türkçe mesajlara dönüştürülmesi.',
+            'Hata mesajları kullanıcıyı yeni deneme adımına yönlendirmeli.',
+            leaderId
+          );
+
+        database
+          .prepare(`
+            INSERT INTO WorkItems (
+              OrganizationId, TeamId, SequenceNumber, SprintId, ParentId, Type,
+              Title, Description, AcceptanceCriteria, StoryPoints, EstimatedHours,
+              Priority, Status, AssigneeUserId, CreatedAt
+            ) VALUES (1, ?, 1, ?, ?, 'Bug', ?, ?, ?, 2, 3, 'High', 'New', ?, datetime('now'))
+          `)
+          .run(
+            Number(coreTeam.Id),
+            coreSprintId,
+            coreStory1 ? Number(coreStory1.Id) : Number(coreFeature.Id),
+            'Safari Mobilde Taksit Seçim Tablosu Taşması',
+            'Küçük ekranlı Safari tarayıcıda taksit tablosu sağ kenardan taşıyor.',
+            '390px genişlikte yatay taşma olmadan görüntülenmeli.',
+            devId
+          );
+
+        // Sync WorkItemSequences for Core team
+        const upsertSeq = database.prepare(`
+          INSERT INTO WorkItemSequences (OrganizationId, TeamId, Type, LastNumber)
+          VALUES (1, ?, ?, ?)
+          ON CONFLICT (OrganizationId, TeamId, Type)
+          DO UPDATE SET LastNumber = CASE WHEN excluded.LastNumber > WorkItemSequences.LastNumber THEN excluded.LastNumber ELSE WorkItemSequences.LastNumber END
+        `);
+        upsertSeq.run(Number(coreTeam.Id), 'UserStory', 3);
+        upsertSeq.run(Number(coreTeam.Id), 'Bug', 1);
+      }
+
+      // Add a Sprint & UserStory to Design team for cross-team transparency demo
+      if (designTeam && designLeaderId) {
+        const designSprintId = Number(
+          database
+            .prepare(`
+              INSERT INTO Sprints (OrganizationId, TeamId, Name, StartDate, EndDate, IsActive, IsClosed)
+              VALUES (1, ?, 'Tasarım Sprint 1', datetime('now'), datetime('now', '+14 days'), 1, 0)
+            `)
+            .run(Number(designTeam.Id)).lastInsertRowid
+        );
+        database
+          .prepare(`
+            INSERT INTO WorkItems (
+              OrganizationId, TeamId, SequenceNumber, SprintId, ParentId, Type,
+              Title, Description, AcceptanceCriteria, StoryPoints, EstimatedHours,
+              Priority, Status, AssigneeUserId, CreatedAt
+            ) VALUES (1, ?, 1, ?, NULL, 'UserStory', ?, ?, ?, 4, 8, 'High', 'Testing', ?, datetime('now'))
+          `)
+          .run(
+            Number(designTeam.Id),
+            designSprintId,
+            '3D Secure Mobil Doğrulama Arayüzü',
+            'Core Yazılım Ekibi için SMS doğrulama ve kart özeti ekran tasarımlarının hazırlanması.',
+            'Figma prototipi ve responsive durum kartları onaylanmalı.',
+            designLeaderId
+          );
+        database
+          .prepare(`
+            INSERT INTO WorkItemSequences (OrganizationId, TeamId, Type, LastNumber)
+            VALUES (1, ?, 'UserStory', 1)
+            ON CONFLICT (OrganizationId, TeamId, Type) DO UPDATE SET LastNumber = MAX(LastNumber, 1)
+          `)
+          .run(Number(designTeam.Id));
+      }
+
+      // Cross-team Dependency (Core -> Design Leader)
+      if (coreStory1 && designTeam && designLeaderId) {
+        const depId = Number(
+          database
+            .prepare(`
+              INSERT INTO WorkItemDependencies (
+                OrganizationId, SourceWorkItemId, SourceSprintId, SourceTeamId,
+                TargetTeamId, TargetMode, TargetUserId, BasePoints, BonusPoints,
+                Description, Status, CreatedAt
+              ) VALUES (1, ?, ?, ?, ?, 'USER', ?, 2, 1, ?, 'Pending', datetime('now'))
+            `)
+            .run(
+              Number(coreStory1.Id),
+              coreSprintId,
+              Number(coreTeam.Id),
+              Number(designTeam.Id),
+              designLeaderId,
+              '3D Secure mobil SMS doğrulama ekranı son tasarım teslimi bekleniyor.'
+            ).lastInsertRowid
+        );
+        database
+          .prepare(`
+            INSERT INTO DependencyRecipients (
+              OrganizationId, DependencyId, UserId, RecipientStatus, AwardedPoints, CreatedAt
+            ) VALUES (1, ?, ?, 'OPEN', 0, datetime('now'))
+          `)
+          .run(depId, designLeaderId);
+      }
+
+      // Encrypted sample message thread (AES-256-GCM using active runtime key)
+      const subjEnc = encryptMessageText('Sprint 1 — 3D Secure Güvenlik Kontrolü', 1);
+      const threadId = Number(
+        database
+          .prepare(`
+            INSERT INTO MessageThreads (
+              OrganizationId, SubjectCiphertext, SubjectNonce, SubjectTag,
+              KeyVersion, CreatedByUserId, CreatedAt, LastMessageAt
+            ) VALUES (1, ?, ?, ?, ?, ?, datetime('now', '-2 hours'), datetime('now', '-15 minutes'))
+          `)
+          .run(subjEnc.ciphertext, subjEnc.nonce, subjEnc.tag, subjEnc.keyVersion, leaderId)
+          .lastInsertRowid
+      );
+
+      const insertPart = database.prepare(`
+        INSERT INTO MessageParticipants (OrganizationId, ThreadId, UserId, Role, IsRead, LastReadAt)
+        VALUES (1, ?, ?, ?, ?, datetime('now'))
+      `);
+      insertPart.run(threadId, leaderId, 'To', 1);
+      insertPart.run(threadId, patronId, 'To', 0);
+      insertPart.run(threadId, devId, 'Cc', 0);
+
+      const body1 = encryptMessageText(
+        'Merhaba, Core Yazılım Ekibi Sprint 1 kapsamında 3D Secure ödeme akışı test aşamasına geçti. Tasarım ekibinden mobil doğrulama ekranı onayı bekleniyor.',
+        1
+      );
+      const body2 = encryptMessageText(
+        'Bilgi için teşekkürler Kerem. Bağımlılıklar ekranından takip ediyorum; tasarım onayı tamamlandığında sprint kapanışını birlikte kontrol edelim.',
+        1
+      );
+      const insertMsg = database.prepare(`
+        INSERT INTO Messages (
+          OrganizationId, ThreadId, SenderId, BodyCiphertext, BodyNonce, BodyTag, KeyVersion, CreatedAt
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, datetime('now', ?))
+      `);
+      insertMsg.run(threadId, leaderId, body1.ciphertext, body1.nonce, body1.tag, body1.keyVersion, '-2 hours');
+      insertMsg.run(threadId, patronId, body2.ciphertext, body2.nonce, body2.tag, body2.keyVersion, '-15 minutes');
+
+      // Welcome notification & initial AuditLog entry
+      database
+        .prepare(`
+          INSERT INTO Notifications (OrganizationId, UserId, Type, Title, Message, RelatedWorkItemId, IsRead, CreatedAt)
+          VALUES (1, ?, 'INFO', ?, ?, ?, 0, datetime('now'))
+        `)
+        .run(
+          patronId,
+          'Örnek Çalışma Alanı Hazır',
+          'Core Yazılım Ekibi ve Ürün ve Arayüz Tasarımı ekipleri örnek sprint, bağımlılık ve şifreli mesajlarla oluşturuldu.',
+          coreStory1 ? Number(coreStory1.Id) : null
+        );
+
+      database
+        .prepare(`
+          INSERT INTO AuditLogs (
+            OrganizationId, UserId, ActorRole, ActorHierarchyLevel, TeamId,
+            Action, TargetType, TargetId, Details, CreatedAt
+          ) VALUES (1, ?, 'Patron', 100, ?, 'DEMO_SEED', 'Organization', '1', ?, datetime('now'))
+        `)
+        .run(
+          patronId,
+          Number(coreTeam.Id),
+          `ASHURE Demo Teknoloji örnek ekipleri oluşturuldu${story2Id ? ' ve örnek Story #2 tamamlandı.' : '.'}`
+        );
+
+      database.exec('COMMIT;');
+      logEvent('info', 'Örnek demo çalışma alanı oluşturuldu (demo_patron, demo_lider, demo_dev, demo_tasarim).');
+    } catch (txErr) {
+      database.exec('ROLLBACK;');
+      logEvent('error', 'Örnek demo çalışma alanı oluşturulamadı.', { error: txErr.message });
+    }
+  } catch (err) {
+    logEvent('error', 'seedDemoWorkspace hatası.', { error: err.message });
+  }
+}
+
+seedDemoWorkspace(db);
+
 // ====================================================================
 // HTTP, CORS, COOKIE, RATE LIMIT & AUDIT HELPERS
 // ====================================================================

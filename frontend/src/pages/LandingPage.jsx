@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   IconLayers,
@@ -21,1322 +21,1142 @@ import {
   IconHistory,
   IconKey,
   IconUsers,
-  IconAtSign,
-  IconHash,
+  IconChevronDown,
+  IconChevronUp,
+  IconMenu,
+  IconClose,
+  IconSliders,
 } from '../components/Icons';
+import { MODULE_META, THEME_PALETTES } from '../components/three/ashureSceneBuilder';
 import './LandingPage.css';
+
+const AshureHeroScene = lazy(() => import('../components/three/AshureHeroScene'));
 
 const ICON_SW = 1.75;
 
 const NAV_LINKS = [
+  { id: 'sahne', label: '3D Sahne' },
   { id: 'ozellikler', label: 'Özellikler' },
   { id: 'mimari', label: 'Mimari' },
   { id: 'guvenlik', label: 'Güvenlik' },
-  { id: 'demo', label: 'Demo Akışı' },
 ];
 
-const HERO_TABS = [
-  { id: 'board', label: 'Sprint Board', icon: IconColumns },
-  { id: 'transparency', label: 'Şirket Şeffaflığı', icon: IconUsers },
-  { id: 'messaging', label: 'Şifreli Mesaj', icon: IconLock },
+const CAMERA_TABS = [
+  { id: 'overview', label: 'Genel' },
+  { id: 'core', label: 'Çekirdek' },
+  { id: 'tenant', label: 'Tenant' },
+  { id: 'sprint', label: 'Sprint' },
+  { id: 'lock', label: 'Kilit' },
+  { id: 'crypto', label: 'Kripto' },
+  { id: 'top', label: 'Üstten' },
 ];
 
-const BOARD_SAMPLE_ITEMS = [
+const THEME_OPTIONS = Object.values(THEME_PALETTES);
+
+const INITIAL_BOARD_ITEMS = [
   {
+    id: 'epic-1',
     code: 'Epic #1',
     title: 'Gözlemlenebilirlik Altyapısı',
-    type: 'Epic',
     status: 'InProgress',
-    statusLabel: 'Testing',
     points: null,
     Icon: IconEpic,
   },
   {
+    id: 'feat-4',
     code: 'Feature #4',
     title: 'API Log ve Denetim Hattı',
-    type: 'Feature',
     status: 'New',
-    statusLabel: 'New',
     points: null,
     Icon: IconFeature,
   },
   {
+    id: 'story-12',
     code: 'Story #12',
-    title: 'API Log İzleme',
-    type: 'UserStory',
-    status: 'Blocked',
-    statusLabel: 'Block',
-    points: '5 SP',
+    title: 'Şirket İçi Şeffaflık API',
+    status: 'New',
+    points: 3,
     Icon: IconUserStory,
-    highlight: true,
   },
   {
+    id: 'story-14',
+    code: 'Story #14',
+    title: 'AES-256-GCM Zarf Doğrulama',
+    status: 'InProgress',
+    points: 5,
+    Icon: IconUserStory,
+  },
+  {
+    id: 'task-27',
     code: 'Task #27',
-    title: 'ProblemDetails eşleme testi',
-    type: 'Task',
+    title: 'JWT Claim İzolasyon Testi',
     status: 'Closed',
-    statusLabel: 'Closed',
-    points: null,
+    points: 2,
     Icon: IconTask,
   },
 ];
 
-const TRANSPARENCY_SAMPLE_TEAMS = [
-  { name: 'Platform Çekirdek', assigned: 24, completed: 19, color: '#0078D4' },
-  { name: 'Mobil Deneyim', assigned: 18, completed: 15, color: '#0EA5E9' },
-  { name: 'Veri ve Güvenlik', assigned: 12, completed: 12, color: '#10B981' },
-  { name: 'Entegrasyon Ekibi', assigned: 0, completed: 0, color: '#64748B', emptyLabel: 'Boş' },
+const BOARD_COLUMNS = [
+  { id: 'New', label: 'New' },
+  { id: 'InProgress', label: 'Testing' },
+  { id: 'Closed', label: 'Closed' },
 ];
 
-const FEATURE_CHAPTERS = [
-  {
-    id: 'chapter-01',
-    index: '01',
-    title: 'Multi-Tenant İzolasyon & Dinamik RBAC',
-    summary:
-      'OrganizationId istemciden değil doğrulanmış JWT token içinden okunur; yabancı şirket sorgularında kaynak varlığını sızdırmamak için 404 Not Found döndürülür. Patron > Leader > Member hiyerarşisi koda gömülü değildir, UserPermissions tablosundan yönetilir.',
-    meta: 'OrganizationId · JWT · UserPermissions · 404 Barrier',
-    icon: IconShield,
-  },
-  {
-    id: 'chapter-02',
-    index: '02',
-    title: 'Work Item Hiyerarşisi & Sprint Board',
-    summary:
-      'Epic, Feature, User Story, Task ve Bug ağaç yapısı tek tabloda ParentId (Self-Ref) ile tutulur; kullanıcıya iç veritabanı Id değeri yerine Story #12 gibi güvenli SequenceNumber gösterilir.',
-    meta: 'Self-Ref ParentId · SequenceNumber · Optimistic UI',
-    icon: IconLayers,
-  },
-  {
-    id: 'chapter-03',
-    index: '03',
-    title: 'Şirket Geneli Şeffaflık & Dependency Lock',
-    summary:
-      'Tüm Ekipler ekranında aynı şirketteki ekipler Read-Only karşılaştırılır (Aktif Sprint / Son 7 Gün / Son 14 Gün); atanmış iş yoksa sıfıra bölme hatası üretmeden "Boş" veya "Limit Atanmadı" gösterilir. Dış bağımlılık bitmeden bir iş öğesi Closed yapılamaz.',
-    meta: 'Read-Only · Aktif Sprint / 7G / 14G · Dependency Lock',
-    icon: IconLink,
-  },
-  {
-    id: 'chapter-04',
-    index: '04',
-    title: 'AES-256-GCM Şifreli Kurumsal Mesajlaşma',
-    summary:
-      'Outlook tarzı To / CC, @kişi ve #iş_öğesi etiketleme desteği. Mesaj başlık ve içerikleri 12-byte Nonce, 16-byte Auth Tag ve AAD = org:{OrganizationId} ile şifrelenir; Audit Logs yalnızca işlem meta verisi tutar.',
-    meta: 'AES-256-GCM · 12B Nonce · 16B AuthTag · AAD',
-    icon: IconLock,
-  },
-];
-
-const KANBAN_STEPS = [
-  { key: 'New', label: 'New', tone: 'neutral', desc: 'Sprint içine alındı, geliştirme bekliyor.' },
-  { key: 'Testing', label: 'Testing', tone: 'info', desc: 'Kod doğrulama ve kabul testleri sürüyor.' },
-  { key: 'Closed', label: 'Closed', tone: 'success', desc: 'Kriterler tamamlandı, puan sprinte işlendi.' },
-];
+const NEXT_STATUS = {
+  New: 'InProgress',
+  InProgress: 'Closed',
+  Closed: 'New',
+};
 
 const ARCHITECTURE_NODES = [
   {
-    id: 'ui',
+    id: 'client',
     step: '01',
-    title: 'React + Vite (UI)',
-    subtitle: 'Bellek İçi JWT · Optimistic UI',
+    title: 'React + Vite Arayüz',
+    subtitle: 'SPA · 3D Sahne · Optimistic UI',
+    Icon: IconColumns,
     description:
-      'İstemci erişim anahtarını yalnızca bellekte tutar, yerel depolamaya yazmaz ve tüm mutasyonları REST API kapısına iletir.',
-    icon: IconLayers,
+      'Kullanıcı deneyimi modüler React bileşenleriyle çalışır. Kanban durum geçişleri optimistic UI ve hata anında rollback ile yürütülür; kurumsal hiyerarşi ve WebGL sahne ayrı chunk olarak yüklenir.',
+    specs: ['React Router SPA koruması', 'WebGL lazy chunk & SVG fallback', 'Zero-dependency SVG grafikler'],
   },
   {
-    id: 'gate',
+    id: 'gateway',
     step: '02',
     title: 'Güvenlik Kapısı',
-    subtitle: 'CORS · CSP · Rate Limit',
+    subtitle: 'JWT · CORS · HTTP Headers',
+    Icon: IconShield,
     description:
-      'Her istek sıkı CORS doğrulamasından, HTTP güvenlik başlıklarından, CSP politikasından ve IP/hesap bazlı hız sınırından geçer.',
-    icon: IconShield,
+      'Her API isteği önce kimlik doğrulama ve şirket bağlamı kontrolünden geçer. OrganizationId istemciden değil imzalı JWT claim içinden okunur; çapraz kiracı denemeleri 404 bariyeriyle kesilir.',
+    specs: ['İmzalı JWT claim doğrulama', 'Strict CORS ve güvenli başlıklar', 'Rate-limit ve payload sınırı'],
   },
   {
-    id: 'api',
+    id: 'services',
     step: '03',
-    title: 'API & Servisler',
-    subtitle: 'JWT · RBAC · AES-256-GCM',
+    title: 'API & İş Kuralları',
+    subtitle: 'REST · RBAC · Crypto Engine',
+    Icon: IconLayers,
     description:
-      'JWT içindeki OrganizationId ve UserPermissions kuralları uygulanır; mesaj içerikleri serviste AES-256-GCM ile şifrelenir ve çözülür.',
-    icon: IconKey,
+      'Hiyerarşik rol yetkileri (Patron = 100), bağımlılık kilidi (Dependency Lock), etiket bazlı bonus puan hesaplaması ve AES-256-GCM mesaj şifreleme servis katmanında atomik olarak uygulanır.',
+    specs: ['Atomic Dependency Lock kontrolü', 'AES-256-GCM + AAD zarflama', 'Immutable Audit Log kaydı'],
   },
   {
-    id: 'db',
+    id: 'storage',
     step: '04',
-    title: 'SQLite / PostgreSQL Ready',
-    subtitle: '12 İzole Tablo · Parametreli SQL',
+    title: 'Veri Katmanı',
+    subtitle: 'SQLite · PostgreSQL Ready',
+    Icon: IconBuilding,
     description:
-      'Tüm sorgular parametreli olarak yürütülür; tenant anahtarı her tabloda zorunlu tutulur ve şema yönetilen PostgreSQL geçişine hazırdır.',
-    icon: IconBuilding,
+      'Tüm kayıtlar ilişkisel bütünlük ve şirket bazlı indekslerle saklanır. Mesaj gövdeleri diskte düz metin yerine yalnızca Nonce, AuthTag ve Ciphertext bileşenleriyle şifreli tutulur.',
+    specs: ['OrganizationId kapsamlı sorgular', 'Şifreli Messages.Body depolama', 'İlişkisel göç uyumluluğu'],
   },
 ];
 
-function BrandMark({ size = 22 }) {
+const MODULE_SECTION_MAP = {
+  tenant: 'mod-tenant',
+  sprint: 'mod-sprint',
+  lock: 'mod-lock',
+  crypto: 'mod-crypto',
+};
+
+const CORE_META = {
+  id: 'core',
+  index: '00',
+  title: 'ASHURE Çekirdeği',
+  subtitle: 'Multi-Tenant · Work Graph · Zero-Trust Crypto',
+};
+
+function BrandMark() {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="3" y="3" width="8" height="8" rx="2" fill="#FFFFFF" />
-      <rect x="13" y="3" width="8" height="8" rx="2" fill="#E0F2FE" fillOpacity="0.9" />
-      <rect x="3" y="13" width="8" height="8" rx="2" fill="#7DD3FC" fillOpacity="0.9" />
-      <rect x="13" y="13" width="8" height="8" rx="2" fill="#38BDF8" />
+    <svg width="24" height="24" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <rect x="2" y="2" width="10.5" height="10.5" rx="2.8" fill="currentColor" opacity="0.92" />
+      <rect x="15.5" y="2" width="10.5" height="10.5" rx="2.8" fill="#0078D4" />
+      <rect x="2" y="15.5" width="10.5" height="10.5" rx="2.8" fill="#0EA5E9" opacity="0.9" />
+      <rect x="15.5" y="15.5" width="10.5" height="10.5" rx="2.8" fill="#38BDF8" opacity="0.55" />
     </svg>
   );
 }
 
-function IconArrowUp({ width = 15, height = 15 }) {
+function StageLoadingFallback({ theme }) {
   return (
-    <svg
-      width={width}
-      height={height}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={ICON_SW}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <line x1="12" y1="19" x2="12" y2="5" />
-      <polyline points="5 12 12 5 19 12" />
-    </svg>
-  );
-}
-
-function IconArrowDown({ width = 14, height = 14 }) {
-  return (
-    <svg
-      width={width}
-      height={height}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={ICON_SW}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <line x1="12" y1="5" x2="12" y2="19" />
-      <polyline points="19 12 12 19 5 12" />
-    </svg>
-  );
-}
-
-function IconDatabase({ width = 18, height = 18 }) {
-  return (
-    <svg
-      width={width}
-      height={height}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={ICON_SW}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <ellipse cx="12" cy="5" rx="9" ry="3" />
-      <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
-      <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-    </svg>
-  );
-}
-
-function IconAccessibility({ width = 18, height = 18 }) {
-  return (
-    <svg
-      width={width}
-      height={height}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={ICON_SW}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="4.5" r="2" />
-      <path d="M5 9.5h14" />
-      <path d="M12 9.5v5.5" />
-      <path d="M9 20l3-5 3 5" />
-    </svg>
-  );
-}
-
-function FeatureVisualPanel({ chapterIndex, kanbanStepIdx, onAdvanceKanban, depCompleted, onToggleDep, depShaking, depMessage, onTryCloseLocked, showCipherRaw, onToggleCipher }) {
-  if (chapterIndex === 0) {
-    return (
-      <div className="ash-lp-sim ash-lp-sim--tenant" role="region" aria-label="Multi-Tenant izolasyon diyagramı">
-        <div className="ash-lp-sim-head">
-          <span className="ash-lp-sim-title">Tenant İzolasyon Bariyeri</span>
-          <span className="ash-lp-sample-tag">Örnek Önizleme</span>
-        </div>
-
-        <div className="ash-lp-tenant-grid">
-          <div className="ash-lp-tenant-box ash-lp-tenant-box--active">
-            <div className="ash-lp-tenant-label">
-              <IconBuilding width={15} height={15} strokeWidth={ICON_SW} />
-              <span>Şirket A</span>
-            </div>
-            <div className="ash-lp-mono ash-lp-tenant-id">orgId: 101</div>
-            <div className="ash-lp-tenant-rows">
-              <div className="ash-lp-tenant-row">
-                <span>Role</span>
-                <span className="ash-lp-mono">Patron &gt; Leader</span>
-              </div>
-              <div className="ash-lp-tenant-row">
-                <span>Kaynak</span>
-                <span className="ash-lp-mono">Story #12</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="ash-lp-barrier" aria-hidden="true">
-            <span className="ash-lp-barrier-line" />
-            <div className="ash-lp-barrier-shield">
-              <IconShield width={16} height={16} strokeWidth={ICON_SW} />
-              <span className="ash-lp-mono">404</span>
-            </div>
-            <span className="ash-lp-barrier-caption">Not Found</span>
-            <span className="ash-lp-barrier-line" />
-          </div>
-
-          <div className="ash-lp-tenant-box">
-            <div className="ash-lp-tenant-label">
-              <IconBuilding width={15} height={15} strokeWidth={ICON_SW} />
-              <span>Şirket B</span>
-            </div>
-            <div className="ash-lp-mono ash-lp-tenant-id">orgId: 204</div>
-            <div className="ash-lp-tenant-rows">
-              <div className="ash-lp-tenant-row">
-                <span>Erişim</span>
-                <span className="ash-lp-mono">İzole</span>
-              </div>
-              <div className="ash-lp-tenant-row">
-                <span>Sorgu</span>
-                <span className="ash-lp-mono">Reddedildi</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="ash-lp-sim-foot-note">
-          <div className="ash-lp-onboarding-row">
-            <IconUsers width={14} height={14} strokeWidth={ICON_SW} />
-            <span className="ash-lp-mono">DailyLimit = null → UserConfigModal</span>
-          </div>
-          <p className="ash-lp-sim-desc">
-            Yabancı şirketin kaydına gelen istekler 403 yerine 404 döndürür; varlık bilgisi sızdırılmaz.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (chapterIndex === 1) {
-    const activeStep = KANBAN_STEPS[kanbanStepIdx];
-    const nextLabel = kanbanStepIdx === KANBAN_STEPS.length - 1 ? 'Başa Al (New)' : 'Durumu İlerlet';
-
-    return (
-      <div className="ash-lp-sim ash-lp-sim--kanban" role="region" aria-label="İnteraktif Sprint Board kartı">
-        <div className="ash-lp-sim-head">
-          <span className="ash-lp-sim-title">İnteraktif Sprint Board Kartı</span>
-          <span className="ash-lp-sample-tag">Örnek Önizleme</span>
-        </div>
-
-        <div className="ash-lp-hierarchy-trail" aria-label="Üst öğe hiyerarşisi">
-          <span className="ash-lp-trail-item">
-            <IconEpic width={13} height={13} strokeWidth={ICON_SW} />
-            <span>Epic #1</span>
-          </span>
-          <span className="ash-lp-trail-sep" aria-hidden="true">/</span>
-          <span className="ash-lp-trail-item">
-            <IconFeature width={13} height={13} strokeWidth={ICON_SW} />
-            <span>Feature #4</span>
-          </span>
-          <span className="ash-lp-trail-sep" aria-hidden="true">/</span>
-          <span className="ash-lp-trail-item ash-lp-trail-item--current">
-            <IconUserStory width={13} height={13} strokeWidth={ICON_SW} />
-            <span>Story #12</span>
-          </span>
-        </div>
-
-        <div className="ash-lp-kanban-lanes" role="list" aria-label="Durum adımları">
-          {KANBAN_STEPS.map((step, idx) => {
-            const isCurrent = idx === kanbanStepIdx;
-            const isPassed = idx < kanbanStepIdx;
-            return (
-              <div
-                key={step.key}
-                role="listitem"
-                className={`ash-lp-kanban-lane ${isCurrent ? 'is-active' : ''} ${isPassed ? 'is-passed' : ''}`}
-              >
-                <span className="ash-lp-lane-label">{step.label}</span>
-                {isCurrent && (
-                  <div className={`ash-lp-mini-card ash-lp-mini-card--${step.tone}`}>
-                    <div className="ash-lp-mini-card-top">
-                      <span className="ash-lp-mono ash-lp-code">Story #12</span>
-                      <span className="ash-lp-mono ash-lp-sp">5 SP</span>
-                    </div>
-                    <div className="ash-lp-mini-card-title">API Log İzleme</div>
-                    <div className="ash-lp-mini-card-meta">Optimistic UI · SequenceNumber</div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="ash-lp-sim-action-bar">
-          <div className="ash-lp-sim-status-text">
-            <span className={`ash-lp-state-text ash-lp-state-text--${activeStep.tone}`}>{activeStep.label}</span>
-            <span className="ash-lp-sep" aria-hidden="true">·</span>
-            <span>{activeStep.desc}</span>
-          </div>
-          <button
-            type="button"
-            className="ash-lp-sim-btn ash-lp-sim-btn--primary"
-            onClick={onAdvanceKanban}
-            aria-label="Story #12 durumunu ilerlet"
-          >
-            <span>{nextLabel}</span>
-            <IconArrowRight width={14} height={14} strokeWidth={ICON_SW} />
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (chapterIndex === 2) {
-    return (
-      <div className="ash-lp-sim ash-lp-sim--lock" role="region" aria-label="Dependency Lock simülasyonu">
-        <div className="ash-lp-sim-head">
-          <span className="ash-lp-sim-title">Canlı Dependency Lock Simülasyonu</span>
-          <span className="ash-lp-sample-tag">Örnek Önizleme</span>
-        </div>
-
-        <div className={`ash-lp-lock-card ${depShaking ? 'is-shaking' : ''} ${depCompleted ? 'is-unlocked' : ''}`}>
-          <div className="ash-lp-lock-card-top">
-            <div className="ash-lp-lock-title-group">
-              {depCompleted ? (
-                <IconUnlock width={16} height={16} strokeWidth={ICON_SW} className="ash-lp-icon-emerald" />
-              ) : (
-                <IconLock width={16} height={16} strokeWidth={ICON_SW} className="ash-lp-icon-amber" />
-              )}
-              <span className="ash-lp-mono ash-lp-code">Story #12</span>
-              <span className="ash-lp-lock-name">API Log İzleme</span>
-            </div>
-            <span className="ash-lp-mono ash-lp-sp">5 SP</span>
-          </div>
-
-          <div className="ash-lp-dep-row">
-            <div className="ash-lp-dep-info">
-              <IconLink width={14} height={14} strokeWidth={ICON_SW} />
-              <span>Bağlı Dış Görev: Güvenlik Ekibi — Task #19</span>
-            </div>
-            <button
-              type="button"
-              className={`ash-lp-dep-toggle ${depCompleted ? 'is-done' : ''}`}
-              onClick={onToggleDep}
-              aria-pressed={depCompleted}
-            >
-              {depCompleted ? (
-                <>
-                  <IconCheck width={13} height={13} strokeWidth={2} />
-                  <span>Tamamlandı</span>
-                </>
-              ) : (
-                <span>Dış Görevi Tamamla</span>
-              )}
-            </button>
-          </div>
-
-          <div className="ash-lp-lock-actions">
-            <button
-              type="button"
-              className="ash-lp-sim-btn ash-lp-sim-btn--secondary"
-              onClick={onTryCloseLocked}
-            >
-              <span>Closed Yap</span>
-            </button>
-            <span className="ash-lp-lock-hint">
-              {depCompleted ? 'Kilit kalktı; durum güncellenebilir.' : 'Bağımlılık aktif — kilidi test edin.'}
-            </span>
-          </div>
-
-          {depMessage && (
-            <div
-              className={`ash-lp-lock-alert ${depMessage.type === 'success' ? 'ash-lp-lock-alert--success' : 'ash-lp-lock-alert--amber'}`}
-              role="status"
-            >
-              {depMessage.type === 'success' ? (
-                <IconCheck width={15} height={15} strokeWidth={2} />
-              ) : (
-                <IconAlert width={15} height={15} strokeWidth={ICON_SW} />
-              )}
-              <span>{depMessage.text}</span>
-            </div>
-          )}
-        </div>
-
-        <div className="ash-lp-lock-metrics">
-          <div className="ash-lp-metric-cell">
-            <span className="ash-lp-metric-label">Dönemler</span>
-            <span className="ash-lp-mono ash-lp-metric-val">Aktif / 7G / 14G</span>
-          </div>
-          <div className="ash-lp-metric-cell">
-            <span className="ash-lp-metric-label">Sıfır İş Durumu</span>
-            <span className="ash-lp-mono ash-lp-metric-val">&quot;Boş&quot;</span>
-          </div>
-          <div className="ash-lp-metric-cell">
-            <span className="ash-lp-metric-label">Limit Yoksa</span>
-            <span className="ash-lp-mono ash-lp-metric-val">Limit Atanmadı</span>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="ash-lp-sim ash-lp-sim--cipher" role="region" aria-label="AES-256-GCM şifreli zarf önizlemesi">
-      <div className="ash-lp-sim-head">
-        <span className="ash-lp-sim-title">AES-256-GCM Şifreli Zarf</span>
-        <span className="ash-lp-sample-tag">Örnek Önizleme</span>
-      </div>
-
-      <div className="ash-lp-cipher-toggle" role="tablist" aria-label="Mesaj görünüm modu">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={!showCipherRaw}
-          className={`ash-lp-cipher-tab ${!showCipherRaw ? 'is-active' : ''}`}
-          onClick={() => onToggleCipher(false)}
-        >
-          <IconEye width={14} height={14} strokeWidth={ICON_SW} />
-          <span>Yetkili Kullanıcı Görünümü</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={showCipherRaw}
-          className={`ash-lp-cipher-tab ${showCipherRaw ? 'is-active' : ''}`}
-          onClick={() => onToggleCipher(true)}
-        >
-          <IconLock width={14} height={14} strokeWidth={ICON_SW} />
-          <span>Veritabanında Saklanan Ham Veri</span>
-        </button>
-      </div>
-
-      <div className="ash-lp-cipher-body" key={showCipherRaw ? 'raw' : 'plain'}>
-        {!showCipherRaw ? (
-          <div className="ash-lp-mail-view">
-            <div className="ash-lp-mail-meta">
-              <div>
-                <span className="ash-lp-meta-k">To:</span> <span>güvenlik.ekibi@ornek.local</span>
-              </div>
-              <div>
-                <span className="ash-lp-meta-k">CC:</span> <span>mimari.lider@ornek.local</span>
-              </div>
-              <div>
-                <span className="ash-lp-meta-k">Konu:</span> <strong>Story #12 dağıtım onayı</strong>
-              </div>
-            </div>
-            <p className="ash-lp-mail-text">
-              <span className="ash-lp-inline-tag">
-                <IconAtSign width={12} height={12} strokeWidth={ICON_SW} />
-                ekip.lideri
-              </span>{' '}
-              doğrulama tamamlandı;{' '}
-              <span className="ash-lp-inline-tag">
-                <IconHash width={12} height={12} strokeWidth={ICON_SW} />
-                Story #12
-              </span>{' '}
-              kayıtları Audit Logs üzerinde yalnızca meta veri olarak izleniyor.
-            </p>
-            <div className="ash-lp-mail-foot">
-              <IconLock width={13} height={13} strokeWidth={ICON_SW} />
-              <span>AES-256-GCM ile doğrulandı · AAD = org:101</span>
-            </div>
-          </div>
-        ) : (
-          <div className="ash-lp-raw-view ash-lp-mono">
-            <div className="ash-lp-raw-row">
-              <span className="ash-lp-raw-key">Ciphertext</span>
-              <span className="ash-lp-raw-val">9fA2kP8xLmQ4vR7sT1wY6zB3cD5eH0jN...==</span>
-            </div>
-            <div className="ash-lp-raw-row">
-              <span className="ash-lp-raw-key">Nonce (12B)</span>
-              <span className="ash-lp-raw-val">k7M2p9Q1xR4tV8wA</span>
-            </div>
-            <div className="ash-lp-raw-row">
-              <span className="ash-lp-raw-key">AuthTag (16B)</span>
-              <span className="ash-lp-raw-val">c3N8yH2jL6pW0rT5vB1zXQ==</span>
-            </div>
-            <div className="ash-lp-raw-row">
-              <span className="ash-lp-raw-key">KeyVersion</span>
-              <span className="ash-lp-raw-val">1</span>
-            </div>
-            <div className="ash-lp-raw-row">
-              <span className="ash-lp-raw-key">AAD</span>
-              <span className="ash-lp-raw-val">org:101</span>
-            </div>
-          </div>
-        )}
+    <div className={`lp-stage-fallback lp-stage-fallback--${theme}`} aria-hidden="true">
+      <div className="lp-stage-fallback-grid" />
+      <div className="lp-stage-fallback-core">
+        <BrandMark />
       </div>
     </div>
   );
 }
 
 export default function LandingPage() {
-  const [scrollProgress, setScrollProgress] = useState(0);
-  const [headerScrolled, setHeaderScrolled] = useState(false);
-  const [activeNav, setActiveNav] = useState('ozellikler');
-  const [heroTab, setHeroTab] = useState('board');
-  const [activeChapter, setActiveChapter] = useState(0);
-  const [activeArchNode, setActiveArchNode] = useState(0);
+  // Interactive 3D Hero state
+  const [activePreset, setActivePreset] = useState('overview');
+  const [hoveredModule, setHoveredModule] = useState(null);
+  const [explodeAmount, setExplodeAmount] = useState(0);
+  const [theme, setTheme] = useState('azure');
+  const [autoRotate, setAutoRotate] = useState(true);
+  const [controlsOpen, setControlsOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 768 : true
+  );
+  const [hasInteracted, setHasInteracted] = useState(false);
 
-  // Interactive scrollytelling simulation states
-  const [kanbanStepIdx, setKanbanStepIdx] = useState(0);
-  const [depCompleted, setDepCompleted] = useState(false);
-  const [depShaking, setDepShaking] = useState(false);
-  const [depMessage, setDepMessage] = useState(null);
+  // Header & Navigation state
+  const [scrolled, setScrolled] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Interactive micro-simulation states (Sections 01–04)
+  const [selectedTenant, setSelectedTenant] = useState('org-a');
+  const [boardItems, setBoardItems] = useState(INITIAL_BOARD_ITEMS);
+  const [depResolved, setDepResolved] = useState(false);
+  const [lockAttemptMsg, setLockAttemptMsg] = useState('');
+  const [lockShake, setLockShake] = useState(false);
+  const [storyClosed, setStoryClosed] = useState(false);
   const [showCipherRaw, setShowCipherRaw] = useState(false);
+  const [activeArchNode, setActiveArchNode] = useState('gateway');
 
-  const pageRef = useRef(null);
-  const showcaseRef = useRef(null);
-  const chapterRefs = useRef([]);
   const shakeTimerRef = useRef(null);
 
-  // Scroll progress bar & sticky glass navbar transition
   useEffect(() => {
-    let rafId = null;
-    const handleScroll = () => {
-      if (rafId) return;
-      rafId = window.requestAnimationFrame(() => {
-        const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
-        const docHeight = document.documentElement.scrollHeight - window.innerHeight;
-        const ratio = docHeight > 0 ? Math.min(1, Math.max(0, scrollTop / docHeight)) : 0;
-        setScrollProgress(ratio);
-        setHeaderScrolled(scrollTop > 24);
-        rafId = null;
-      });
+    const onScroll = () => {
+      setScrolled(window.scrollY > 36);
     };
-    handleScroll();
-    window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // Keyboard shortcut: 'H' toggles 3D control dock (Zen mode)
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'h' || e.key === 'H') {
+        setControlsOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
     return () => {
-      window.removeEventListener('scroll', handleScroll);
-      if (rafId) window.cancelAnimationFrame(rafId);
+      if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
     };
   }, []);
 
-  // Scroll-Spy for navbar anchor links
-  useEffect(() => {
-    const ids = NAV_LINKS.map((l) => l.id);
-    const elements = ids.map((id) => document.getElementById(id)).filter(Boolean);
-    if (!elements.length || typeof IntersectionObserver === 'undefined') return undefined;
+  const activeModuleInfo = useMemo(() => {
+    const lookupId = hoveredModule || activePreset;
+    if (lookupId === 'core') return CORE_META;
+    return MODULE_META.find((m) => m.id === lookupId) || null;
+  }, [hoveredModule, activePreset]);
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-        if (visible[0]?.target?.id) {
-          setActiveNav(visible[0].target.id);
-        }
-      },
-      { rootMargin: '-28% 0px -52% 0px', threshold: [0.1, 0.35, 0.6] }
-    );
-
-    elements.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
-  }, []);
-
-  // Scrollytelling active chapter observer
-  useEffect(() => {
-    const els = chapterRefs.current.filter(Boolean);
-    if (!els.length || typeof IntersectionObserver === 'undefined') return undefined;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const hit = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-        if (hit[0]) {
-          const idx = Number(hit[0].target.getAttribute('data-chapter-index'));
-          if (!Number.isNaN(idx)) setActiveChapter(idx);
-        }
-      },
-      { rootMargin: '-32% 0px -38% 0px', threshold: [0.15, 0.45, 0.75] }
-    );
-
-    els.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
-  }, []);
-
-  // Safe Reveal observer with fallback timer so content never locks at opacity: 0
-  useEffect(() => {
-    const root = pageRef.current;
-    if (!root) return undefined;
-    const targets = Array.from(root.querySelectorAll('.ash-lp-reveal'));
-    if (!targets.length) return undefined;
-
-    const reduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (reduced || typeof IntersectionObserver === 'undefined') {
-      targets.forEach((el) => el.classList.add('is-visible'));
-      return undefined;
+  const scrollToId = useCallback((id) => {
+    setMobileMenuOpen(false);
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
+  }, []);
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('is-visible');
-            observer.unobserve(entry.target);
-          }
-        });
-      },
-      { threshold: 0.12 }
+  const handleInspectIn3D = useCallback(
+    (presetId) => {
+      setActivePreset(presetId);
+      setHasInteracted(true);
+      setControlsOpen(true);
+      scrollToId('sahne');
+    },
+    [scrollToId]
+  );
+
+  const handleSelectModule3D = useCallback((moduleId) => {
+    setHasInteracted(true);
+    setActivePreset(moduleId);
+  }, []);
+
+  const handleCycleBoardItem = useCallback((itemId) => {
+    setBoardItems((prev) =>
+      prev.map((item) =>
+        item.id === itemId ? { ...item, status: NEXT_STATUS[item.status] } : item
+      )
     );
-
-    targets.forEach((el) => observer.observe(el));
-
-    const fallbackTimer = window.setTimeout(() => {
-      targets.forEach((el) => el.classList.add('is-visible'));
-    }, 900);
-
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(fallbackTimer);
-    };
   }, []);
 
-  useEffect(() => () => {
-    if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
-  }, []);
-
-  // Subtle max 3deg desktop 3D tilt + spotlight on hero showcase
-  const handleShowcaseMove = useCallback((e) => {
-    const el = showcaseRef.current;
-    if (!el) return;
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    if (window.matchMedia && !window.matchMedia('(hover: hover)').matches) return;
-
-    const rect = el.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / rect.width;
-    const py = (e.clientY - rect.top) / rect.height;
-    const rotY = (px - 0.5) * 6;
-    const rotX = (0.5 - py) * 6;
-
-    el.style.setProperty('--ash-tilt-x', `${rotX.toFixed(2)}deg`);
-    el.style.setProperty('--ash-tilt-y', `${rotY.toFixed(2)}deg`);
-    el.style.setProperty('--mouse-x', `${(px * 100).toFixed(1)}%`);
-    el.style.setProperty('--mouse-y', `${(py * 100).toFixed(1)}%`);
-  }, []);
-
-  const handleShowcaseLeave = useCallback(() => {
-    const el = showcaseRef.current;
-    if (!el) return;
-    el.style.setProperty('--ash-tilt-x', '0deg');
-    el.style.setProperty('--ash-tilt-y', '0deg');
-  }, []);
-
-  // Cursor spotlight for Bento cards (desktop hover only)
-  const handleSpotlightMove = useCallback((e) => {
-    if (window.matchMedia && !window.matchMedia('(hover: hover)').matches) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 100;
-    const y = ((e.clientY - rect.top) / rect.height) * 100;
-    e.currentTarget.style.setProperty('--mouse-x', `${x.toFixed(1)}%`);
-    e.currentTarget.style.setProperty('--mouse-y', `${y.toFixed(1)}%`);
-  }, []);
-
-  const handleAdvanceKanban = useCallback(() => {
-    setKanbanStepIdx((prev) => (prev + 1) % KANBAN_STEPS.length);
-  }, []);
-
-  const handleToggleDep = useCallback(() => {
-    setDepCompleted((prev) => {
-      const next = !prev;
-      setDepMessage(
-        next
-          ? { type: 'success', text: 'Dış bağımlılık tamamlandı. Artık Story #12 kapatılabilir.' }
-          : null
-      );
-      return next;
-    });
-  }, []);
-
-  const handleTryCloseLocked = useCallback(() => {
-    if (depCompleted) {
-      setDepMessage({
-        type: 'success',
-        text: 'Story #12 başarıyla Closed durumuna alındı (simülasyon).',
+  const handleAttemptCloseStory = useCallback(() => {
+    if (!depResolved) {
+      setStoryClosed(false);
+      setLockAttemptMsg('Kilit Aktif: Önce bağlı Story #11 tamamlanmalıdır.');
+      setLockShake(false);
+      if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+      window.requestAnimationFrame(() => {
+        setLockShake(true);
+        shakeTimerRef.current = window.setTimeout(() => setLockShake(false), 480);
       });
       return;
     }
-    setDepShaking(false);
-    setDepMessage({
-      type: 'amber',
-      text: 'Bağımlılık çözülmeden kapatılamaz — önce bağlı dış görevi tamamlayın.',
-    });
-    window.requestAnimationFrame(() => {
-      setDepShaking(true);
-      if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
-      shakeTimerRef.current = window.setTimeout(() => setDepShaking(false), 420);
-    });
-  }, [depCompleted]);
+    setStoryClosed((prev) => !prev);
+    setLockAttemptMsg('');
+  }, [depResolved]);
 
-  const scrollToTop = useCallback(() => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleToggleDependency = useCallback((resolved) => {
+    setDepResolved(resolved);
+    setLockAttemptMsg('');
+    if (!resolved) {
+      setStoryClosed(false);
+    }
   }, []);
 
-  const selectedArch = ARCHITECTURE_NODES[activeArchNode];
+  const activeArch = useMemo(
+    () => ARCHITECTURE_NODES.find((n) => n.id === activeArchNode) || ARCHITECTURE_NODES[1],
+    [activeArchNode]
+  );
+
+  const isLightTheme = theme === 'light';
+  const tenantMatches = selectedTenant === 'org-a';
+  const explodePercent = Math.round(explodeAmount * 100);
 
   return (
-    <div className="ash-lp-page" ref={pageRef}>
-      {/* Top 2px Scroll Progress Bar */}
-      <div className="ash-lp-progress-track" aria-hidden="true">
-        <div
-          className="ash-lp-progress-bar"
-          style={{ transform: `scaleX(${scrollProgress.toFixed(4)})` }}
-        />
-      </div>
+    <div className={`lp-root lp-theme--${theme}`}>
+      {/* Fixed Minimal 3-Zone Top Navigation Bar */}
+      <header className={`lp-nav ${scrolled ? 'is-scrolled' : ''} ${isLightTheme ? 'is-light' : ''}`}>
+        <div className="lp-nav-inner">
+          <a
+            href="#sahne"
+            className="lp-brand"
+            onClick={(e) => {
+              e.preventDefault();
+              scrollToId('sahne');
+            }}
+            aria-label="ASHURE ana sayfa"
+          >
+            <BrandMark />
+            <span className="lp-brand-wordmark">ASHURE</span>
+          </a>
 
-      {/* Smart Glass Navbar */}
-      <header className={`ash-lp-header ${headerScrolled ? 'is-scrolled' : ''}`}>
-        <div className="ash-lp-container ash-lp-header-inner">
-          <Link to="/" className="ash-lp-brand" aria-label="ASHURE ana sayfa">
-            <span className="ash-lp-brand-mark">
-              <BrandMark size={20} />
-            </span>
-            <span className="ash-lp-brand-name">ASHURE</span>
-          </Link>
-
-          <nav className="ash-lp-nav" aria-label="Sayfa bölümleri">
-            {NAV_LINKS.map((item) => (
+          <nav className="lp-nav-links" aria-label="Ana menü">
+            {NAV_LINKS.map((link) => (
               <a
-                key={item.id}
-                href={`#${item.id}`}
-                className={`ash-lp-nav-link ${activeNav === item.id ? 'is-active' : ''}`}
+                key={link.id}
+                href={`#${link.id}`}
+                className="lp-nav-link"
+                onClick={(e) => {
+                  e.preventDefault();
+                  scrollToId(link.id);
+                }}
               >
-                {item.label}
+                {link.label}
               </a>
             ))}
           </nav>
 
-          <div className="ash-lp-header-actions">
-            <Link to="/login" className="ash-lp-btn ash-lp-btn--ghost">
-              Giriş Yap
-            </Link>
-            <Link to="/register" className="ash-lp-btn ash-lp-btn--primary">
+          <div className="lp-nav-actions">
+            <Link to="/register" className="lp-btn lp-btn--primary lp-btn--sm">
               Şirketini Oluştur
             </Link>
+            <button
+              type="button"
+              className="lp-nav-mobile-toggle"
+              aria-label={mobileMenuOpen ? 'Menüyü kapat' : 'Menüyü aç'}
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((v) => !v)}
+            >
+              {mobileMenuOpen ? (
+                <IconClose width={20} height={20} strokeWidth={ICON_SW} />
+              ) : (
+                <IconMenu width={20} height={20} strokeWidth={ICON_SW} />
+              )}
+            </button>
           </div>
         </div>
+
+        {mobileMenuOpen && (
+          <div className="lp-mobile-drawer">
+            <div className="lp-mobile-drawer-links">
+              {NAV_LINKS.map((link) => (
+                <a
+                  key={link.id}
+                  href={`#${link.id}`}
+                  className="lp-mobile-drawer-link"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    scrollToId(link.id);
+                  }}
+                >
+                  {link.label}
+                </a>
+              ))}
+            </div>
+            <div className="lp-mobile-drawer-actions">
+              <Link
+                to="/login"
+                className="lp-btn lp-btn--secondary lp-btn--full"
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                Giriş Yap
+              </Link>
+              <Link
+                to="/register"
+                className="lp-btn lp-btn--primary lp-btn--full"
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                Şirketini Oluştur
+              </Link>
+            </div>
+          </div>
+        )}
       </header>
 
-      <main>
-        {/* B. HERO SECTION */}
-        <section className="ash-lp-hero" id="top">
-          <div className="ash-lp-aurora" aria-hidden="true" />
-          <div className="ash-lp-blueprint-grid" aria-hidden="true" />
+      {/* Full-Viewport Interactive 3D Hero */}
+      <section
+        id="sahne"
+        className={`lp-hero ${isLightTheme ? 'is-light-theme' : ''}`}
+        aria-label="ASHURE 3D Etkileşimli Sahne"
+      >
+        <div
+          className="lp-hero-canvas-layer"
+          onPointerDown={() => {
+            if (!hasInteracted) setHasInteracted(true);
+          }}
+        >
+          <Suspense fallback={<StageLoadingFallback theme={theme} />}>
+            <AshureHeroScene
+              activePreset={activePreset}
+              explodeAmount={explodeAmount}
+              theme={theme}
+              autoRotate={autoRotate}
+              onSelectModule={handleSelectModule3D}
+              onHoverModule={setHoveredModule}
+            />
+          </Suspense>
+        </div>
 
-          <div className="ash-lp-container ash-lp-hero-inner">
-            <div className="ash-lp-hero-copy">
-              <div className="ash-lp-hero-badge">
-                <span className="ash-lp-pulse-dot" aria-hidden="true" />
-                <span>Multi-Tenant Enterprise Platform</span>
+        {/* Directional contrast scrim for WCAG AA copy readability */}
+        <div className="lp-hero-scrim" aria-hidden="true" />
+
+        {/* Editorial Overlay (pointer-events: none wrapper) */}
+        <div className="lp-hero-overlay">
+          <div className="lp-hero-copy">
+            <p className="lp-hero-eyebrow">
+              <span>Multi-Tenant</span>
+              <span aria-hidden="true">·</span>
+              <span>Bağımlılık Kilidi</span>
+              <span aria-hidden="true">·</span>
+              <span>AES-256-GCM</span>
+            </p>
+            <h1 className="lp-hero-title">Kurumsal iş akışını üç boyutta keşfet.</h1>
+            <p className="lp-hero-subtitle">
+              Şirket izolasyonunu, sprint bağımlılık kilidini ve şifreli mesaj çekirdeğini
+              gerçek zamanlı 3D sahnede döndür, yaklaştır ve katmanlarına ayır.
+            </p>
+            <div className="lp-hero-cta-row">
+              <Link to="/register" className="lp-btn lp-btn--primary lp-btn--lg">
+                <span>Şirketini Oluştur</span>
+                <IconArrowRight width={16} height={16} strokeWidth={ICON_SW} />
+              </Link>
+              <Link to="/login" className="lp-btn lp-btn--ghost lp-btn--lg">
+                Giriş Yap
+              </Link>
+            </div>
+
+            {activeModuleInfo && (
+              <div className="lp-hero-readout" role="status" aria-live="polite">
+                <span className="lp-readout-index">{activeModuleInfo.index}</span>
+                <span className="lp-readout-sep" aria-hidden="true">·</span>
+                <span className="lp-readout-title">{activeModuleInfo.title}</span>
+                <span className="lp-readout-sub">{activeModuleInfo.subtitle}</span>
+                {MODULE_SECTION_MAP[activeModuleInfo.id] && (
+                  <button
+                    type="button"
+                    className="lp-readout-link"
+                    onClick={() => scrollToId(MODULE_SECTION_MAP[activeModuleInfo.id])}
+                  >
+                    <span>Detayı İncele</span>
+                    <IconArrowUpRight width={14} height={14} strokeWidth={ICON_SW} />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className={`lp-hero-hint ${hasInteracted ? 'is-muted' : ''}`} aria-hidden="true">
+            Sürükle: Döndür · Tekerlek: Yakınlaş · Tıkla: Odakla
+          </div>
+        </div>
+
+        {/* Single Collapsible Bottom Control Dock (NO backdrop-filter over WebGL) */}
+        <div
+          className={`lp-dock-shell ${controlsOpen ? 'is-open' : 'is-collapsed'} ${
+            isLightTheme ? 'is-light' : ''
+          }`}
+        >
+          <button
+            type="button"
+            className="lp-dock-toggle"
+            onClick={() => setControlsOpen((prev) => !prev)}
+            aria-expanded={controlsOpen}
+          >
+            <IconSliders width={14} height={14} strokeWidth={ICON_SW} />
+            <span>{controlsOpen ? 'Kontrolleri Gizle' : '3D Kontrolleri'}</span>
+            <kbd className="lp-dock-kbd">H</kbd>
+            {controlsOpen ? (
+              <IconChevronDown width={14} height={14} strokeWidth={ICON_SW} />
+            ) : (
+              <IconChevronUp width={14} height={14} strokeWidth={ICON_SW} />
+            )}
+          </button>
+
+          {controlsOpen && (
+            <div className="lp-dock-panel" role="toolbar" aria-label="3D sahne kontrolleri">
+              <div className="lp-dock-group">
+                <span className="lp-dock-label">Kamera</span>
+                <div className="lp-dock-tabs">
+                  {CAMERA_TABS.map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      className={`lp-dock-tab ${activePreset === tab.id ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setActivePreset(tab.id);
+                        setHasInteracted(true);
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <h1 className="ash-lp-hero-title">
-                Kurumsal iş takibi, şeffaflık ve şifreli iletişim tek merkezde.
-              </h1>
+              <div className="lp-dock-divider" aria-hidden="true" />
 
-              <p className="ash-lp-hero-subtitle">
-                Azure DevOps&apos;un hiyerarşik disiplinini Trello&apos;nun görsel hızıyla birleştirin; her şirket kendi{' '}
-                <code className="ash-lp-inline-code">OrganizationId</code> izolasyonunda güvenle çalışsın.
+              <div className="lp-dock-group lp-dock-group--slider">
+                <div className="lp-dock-label-row">
+                  <label htmlFor="lp-explode-range" className="lp-dock-label">
+                    Patlatılmış
+                  </label>
+                  <span className="lp-dock-value">{explodePercent}%</span>
+                </div>
+                <input
+                  id="lp-explode-range"
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={explodeAmount}
+                  onChange={(e) => {
+                    setExplodeAmount(parseFloat(e.target.value));
+                    setHasInteracted(true);
+                  }}
+                  className="lp-dock-slider"
+                />
+              </div>
+
+              <div className="lp-dock-divider" aria-hidden="true" />
+
+              <div className="lp-dock-group">
+                <span className="lp-dock-label">Yüzey</span>
+                <div className="lp-dock-swatches">
+                  {THEME_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`lp-dock-swatch ${theme === opt.id ? 'is-active' : ''}`}
+                      title={opt.label}
+                      aria-label={`${opt.label} teması`}
+                      onClick={() => setTheme(opt.id)}
+                    >
+                      <span
+                        className="lp-swatch-dot"
+                        style={{ backgroundColor: opt.swatch }}
+                      />
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className={`lp-dock-rotate-btn ${autoRotate ? 'is-active' : ''}`}
+                onClick={() => setAutoRotate((v) => !v)}
+                aria-pressed={autoRotate}
+              >
+                {autoRotate ? 'Dönüş Açık' : 'Dönüş Kapalı'}
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Below-the-Fold Crisp Editorial Architecture */}
+      <main className="lp-main">
+        {/* Section: 4 Interactive Feature Chapters */}
+        <section id="ozellikler" className="lp-section">
+          <div className="lp-container">
+            <div className="lp-section-head">
+              <p className="lp-kicker">Çekirdek Yetkinlikler · 01–04</p>
+              <h2 className="lp-h2">3D sahnedeki her uydu gerçek bir sistem sözleşmesidir.</h2>
+              <p className="lp-lead">
+                Aşağıdaki modüllerin her birini doğrudan deneyin veya tek tıkla 3D sahnede
+                ilgili bileşene odaklanın.
               </p>
+            </div>
 
-              <div className="ash-lp-hero-ctas">
-                <Link to="/register" className="ash-lp-btn ash-lp-btn--primary ash-lp-btn--lg">
+            <div className="lp-chapters">
+              {/* Chapter 01: Multi-Tenant Isolation */}
+              <article id="mod-tenant" className="lp-chapter">
+                <div className="lp-chapter-copy">
+                  <p className="lp-chapter-meta">
+                    <span>01</span>
+                    <span aria-hidden="true">·</span>
+                    <span>OrganizationId</span>
+                    <span aria-hidden="true">·</span>
+                    <span>404 Barrier</span>
+                  </p>
+                  <h3 className="lp-h3">Multi-Tenant İzolasyon</h3>
+                  <p className="lp-body">
+                    Her şirket kendi mantıksal veri alanında yaşar. Sorgularda şirket kimliği
+                    istemciden alınmaz, imzalı JWT claim üzerinden zorunlu olarak eklenir.
+                    Başka bir şirkete ait kayıt sorulduğunda 403 yerine varlık bilgisini
+                    gizleyen <strong>404 Not Found</strong> döndürülür.
+                  </p>
+                  <button
+                    type="button"
+                    className="lp-inline-action"
+                    onClick={() => handleInspectIn3D('tenant')}
+                  >
+                    <span>3D Sahnede Tenant Modülünü İncele</span>
+                    <IconArrowUpRight width={15} height={15} strokeWidth={ICON_SW} />
+                  </button>
+                </div>
+
+                <div className="lp-demo-card">
+                  <div className="lp-demo-bar">
+                    <span className="lp-demo-title">GET /api/workitems/1042</span>
+                    <div className="lp-segmented">
+                      <button
+                        type="button"
+                        className={selectedTenant === 'org-a' ? 'is-active' : ''}
+                        onClick={() => setSelectedTenant('org-a')}
+                      >
+                        Tenant A (Sahibi)
+                      </button>
+                      <button
+                        type="button"
+                        className={selectedTenant === 'org-b' ? 'is-active' : ''}
+                        onClick={() => setSelectedTenant('org-b')}
+                      >
+                        Tenant B (Yabancı)
+                      </button>
+                    </div>
+                  </div>
+                  <div className="lp-code-panel">
+                    <div className="lp-code-row">
+                      <span className="lp-code-key">JWT Claim</span>
+                      <span className="lp-code-val">
+                        orgId: {selectedTenant === 'org-a' ? '101' : '204'}
+                      </span>
+                    </div>
+                    <div className="lp-code-row">
+                      <span className="lp-code-key">Target Row</span>
+                      <span className="lp-code-val">WorkItem #1042 (orgId: 101)</span>
+                    </div>
+                    <div className="lp-code-divider" />
+                    <div
+                      className={`lp-status-line ${
+                        tenantMatches ? 'is-ok' : 'is-blocked'
+                      }`}
+                    >
+                      {tenantMatches ? (
+                        <IconCheck width={16} height={16} strokeWidth={ICON_SW} />
+                      ) : (
+                        <IconShield width={16} height={16} strokeWidth={ICON_SW} />
+                      )}
+                      <span>
+                        {tenantMatches
+                          ? '200 OK · Kayıt doğrulandı ve döndürüldü.'
+                          : '404 Not Found · Kayıt varlığı sızdırılmadan engellendi.'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              {/* Chapter 02: Work Item Hierarchy & Interactive Kanban */}
+              <article id="mod-sprint" className="lp-chapter is-reverse">
+                <div className="lp-chapter-copy">
+                  <p className="lp-chapter-meta">
+                    <span>02</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Epic → Feature → Story → Task</span>
+                  </p>
+                  <h3 className="lp-h3">Hiyerarşik Planlama & Sprint Board</h3>
+                  <p className="lp-body">
+                    İş öğeleri gerçek kurumsal ağaç yapısıyla bağlanır.{' '}
+                    <strong>SequenceNumber</strong>{' '}
+                    kimlikleri, puanlama kuralları ve sürüm geçmişi her aşamada korunur.
+                    Aşağıdaki panoda herhangi bir karta tıklayarak durum geçişini test
+                    edebilirsiniz.
+                  </p>
+                  <div className="lp-hierarchy-line" aria-label="İş öğesi hiyerarşisi">
+                    <span>
+                      <IconEpic width={14} height={14} strokeWidth={ICON_SW} /> Epic
+                    </span>
+                    <IconArrowRight width={12} height={12} strokeWidth={ICON_SW} />
+                    <span>
+                      <IconFeature width={14} height={14} strokeWidth={ICON_SW} /> Feature
+                    </span>
+                    <IconArrowRight width={12} height={12} strokeWidth={ICON_SW} />
+                    <span>
+                      <IconUserStory width={14} height={14} strokeWidth={ICON_SW} /> Story
+                    </span>
+                    <IconArrowRight width={12} height={12} strokeWidth={ICON_SW} />
+                    <span>
+                      <IconTask width={14} height={14} strokeWidth={ICON_SW} /> Task
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="lp-inline-action"
+                    onClick={() => handleInspectIn3D('sprint')}
+                  >
+                    <span>3D Sahnede Sprint Modülünü İncele</span>
+                    <IconArrowUpRight width={15} height={15} strokeWidth={ICON_SW} />
+                  </button>
+                </div>
+
+                <div className="lp-demo-card">
+                  <div className="lp-demo-bar">
+                    <span className="lp-demo-title">Sprint #14 · Etkileşimli Önizleme</span>
+                    <span className="lp-demo-hint">İlerletmek için karta tıkla</span>
+                  </div>
+                  <div className="lp-mini-board">
+                    {BOARD_COLUMNS.map((col) => {
+                      const colItems = boardItems.filter((item) => item.status === col.id);
+                      return (
+                        <div key={col.id} className="lp-mini-col">
+                          <div className="lp-mini-col-head">
+                            <span>{col.label}</span>
+                            <span className="lp-num">{colItems.length}</span>
+                          </div>
+                          <div className="lp-mini-col-body">
+                            {colItems.length === 0 ? (
+                              <div className="lp-mini-empty">Öğe yok</div>
+                            ) : (
+                              colItems.map((item) => {
+                                const ItemIcon = item.Icon;
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    className="lp-mini-card"
+                                    onClick={() => handleCycleBoardItem(item.id)}
+                                  >
+                                    <span className="lp-mini-card-code">
+                                      <ItemIcon width={13} height={13} strokeWidth={ICON_SW} />
+                                      <span>{item.code}</span>
+                                    </span>
+                                    <span className="lp-mini-card-title">{item.title}</span>
+                                    {item.points !== null && (
+                                      <span className="lp-mini-card-pts">{item.points} Puan</span>
+                                    )}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </article>
+
+              {/* Chapter 03: Dependency Lock & Transparency */}
+              <article id="mod-lock" className="lp-chapter">
+                <div className="lp-chapter-copy">
+                  <p className="lp-chapter-meta">
+                    <span>03</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Dependency Lock</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Read-Only Şeffaflık</span>
+                  </p>
+                  <h3 className="lp-h3">Bağımlılık Kilidi & Şirket Şeffaflığı</h3>
+                  <p className="lp-body">
+                    Bir ekip üyesinin işi başka bir etikete veya göreve bağlıysa, ön koşul
+                    tamamlanmadan kart kapatılamaz. Ayrıca şirket içindeki tüm ekipler
+                    birbirlerinin sprint yükünü <strong>salt-okunur</strong> olarak şeffaf
+                    biçimde izleyebilir (4/4 · %100 Tamamlandı).
+                  </p>
+                  <button
+                    type="button"
+                    className="lp-inline-action"
+                    onClick={() => handleInspectIn3D('lock')}
+                  >
+                    <span>3D Sahnede Kilit Modülünü İncele</span>
+                    <IconArrowUpRight width={15} height={15} strokeWidth={ICON_SW} />
+                  </button>
+                </div>
+
+                <div className={`lp-demo-card ${lockShake ? 'is-shaking' : ''}`}>
+                  <div className="lp-demo-bar">
+                    <span className="lp-demo-title">Bağımlılık Doğrulama</span>
+                    <span className={`lp-inline-state ${depResolved ? 'is-ok' : 'is-warn'}`}>
+                      {depResolved ? (
+                        <IconUnlock width={14} height={14} strokeWidth={ICON_SW} />
+                      ) : (
+                        <IconLock width={14} height={14} strokeWidth={ICON_SW} />
+                      )}
+                      <span>{depResolved ? 'Kilit Açık' : 'Kilitli'}</span>
+                    </span>
+                  </div>
+
+                  <div className="lp-lock-flow">
+                    <div className="lp-lock-node">
+                      <div>
+                        <span className="lp-lock-code">Ön Koşul · Story #11</span>
+                        <p className="lp-lock-name">API Auth Sözleşmesi</p>
+                      </div>
+                      <button
+                        type="button"
+                        className={`lp-btn lp-btn--sm ${
+                          depResolved ? 'lp-btn--secondary' : 'lp-btn--primary'
+                        }`}
+                        onClick={() => handleToggleDependency(!depResolved)}
+                      >
+                        {depResolved ? 'Geri Aç' : 'Tamamlandı İşaretle'}
+                      </button>
+                    </div>
+
+                    <div className="lp-lock-connector" aria-hidden="true">
+                      <IconLink width={14} height={14} strokeWidth={ICON_SW} />
+                      <span>{depResolved ? 'Bağımlılık çözüldü' : 'Story #18 bu kaydı bekliyor'}</span>
+                    </div>
+
+                    <div className={`lp-lock-node ${storyClosed ? 'is-done' : ''}`}>
+                      <div>
+                        <span className="lp-lock-code">Bağımlı · Story #18</span>
+                        <p className="lp-lock-name">
+                          Mobil Giriş Ekranı {storyClosed ? '· Kapatıldı' : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="lp-btn lp-btn--secondary lp-btn--sm"
+                        onClick={handleAttemptCloseStory}
+                      >
+                        {storyClosed ? 'Tekrar Aç' : 'Story’yi Kapat'}
+                      </button>
+                    </div>
+
+                    {lockAttemptMsg && (
+                      <div className="lp-lock-alert" role="alert">
+                        <IconAlert width={15} height={15} strokeWidth={ICON_SW} />
+                        <span>{lockAttemptMsg}</span>
+                      </div>
+                    )}
+
+                    <div className="lp-progress-summary">
+                      <div className="lp-progress-meta">
+                        <span>Şirket Geneli Şeffaflık Örneği (Salt-Okunur)</span>
+                        <span className="lp-num">4 / 4 · %100</span>
+                      </div>
+                      <div className="lp-progress-track">
+                        <div className="lp-progress-fill" style={{ width: '100%' }} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              {/* Chapter 04: AES-256-GCM Encrypted Messaging */}
+              <article id="mod-crypto" className="lp-chapter is-reverse">
+                <div className="lp-chapter-copy">
+                  <p className="lp-chapter-meta">
+                    <span>04</span>
+                    <span aria-hidden="true">·</span>
+                    <span>12B Nonce</span>
+                    <span aria-hidden="true">·</span>
+                    <span>16B AuthTag</span>
+                    <span aria-hidden="true">·</span>
+                    <span>AAD</span>
+                  </p>
+                  <h3 className="lp-h3">AES-256-GCM Şifreli Mesajlaşma</h3>
+                  <p className="lp-body">
+                    Ekip içi konu ve thread bazlı yazışmalar veritabanında asla düz metin
+                    saklanmaz. Her mesaj benzersiz 12 byte nonce, 16 byte bütünlük etiketi
+                    ve şirket/thread bağlamına kilitlenmiş AAD verisiyle şifrelenir.
+                  </p>
+                  <button
+                    type="button"
+                    className="lp-inline-action"
+                    onClick={() => handleInspectIn3D('crypto')}
+                  >
+                    <span>3D Sahnede Kripto Modülünü İncele</span>
+                    <IconArrowUpRight width={15} height={15} strokeWidth={ICON_SW} />
+                  </button>
+                </div>
+
+                <div className="lp-demo-card">
+                  <div className="lp-demo-bar">
+                    <span className="lp-demo-title">
+                      <IconMessage width={14} height={14} strokeWidth={ICON_SW} />
+                      <span>Mesaj Zarfı</span>
+                    </span>
+                    <div className="lp-segmented">
+                      <button
+                        type="button"
+                        className={!showCipherRaw ? 'is-active' : ''}
+                        onClick={() => setShowCipherRaw(false)}
+                      >
+                        Düz Metin
+                      </button>
+                      <button
+                        type="button"
+                        className={showCipherRaw ? 'is-active' : ''}
+                        onClick={() => setShowCipherRaw(true)}
+                      >
+                        Veritabanı Zarfı
+                      </button>
+                    </div>
+                  </div>
+
+                  {!showCipherRaw ? (
+                    <div className="lp-msg-preview">
+                      <div className="lp-msg-head">
+                        <span>Konu: Sprint #14 Güvenlik Gözden Geçirmesi</span>
+                        <span className="lp-msg-enc">
+                          <IconLock width={13} height={13} strokeWidth={ICON_SW} /> Şifreli Kanal
+                        </span>
+                      </div>
+                      <p className="lp-msg-body">
+                        API anahtar rotasyonu tamamlandı. Bağımlılık testleri geçtikten
+                        sonra canlıya alma onayını paylaşacağım.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="lp-code-panel lp-mono">
+                      <div className="lp-code-row">
+                        <span className="lp-code-key">Algorithm</span>
+                        <span className="lp-code-val">AES-256-GCM</span>
+                      </div>
+                      <div className="lp-code-row">
+                        <span className="lp-code-key">Nonce (12B)</span>
+                        <span className="lp-code-val">9f3a81c4d20be7615a402c18</span>
+                      </div>
+                      <div className="lp-code-row">
+                        <span className="lp-code-key">AuthTag (16B)</span>
+                        <span className="lp-code-val">c81d4e72a903f1b67e5d2049ab81c30f</span>
+                      </div>
+                      <div className="lp-code-row">
+                        <span className="lp-code-key">AAD</span>
+                        <span className="lp-code-val">org:101:thread:42</span>
+                      </div>
+                      <div className="lp-code-divider" />
+                      <div className="lp-cipher-blob">
+                        v1:9f3a81c4d20b:c81d4e72a903:kQ7mP9x2Lp8vT4nR1zW6cF3jB0yH...
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        {/* Section: 4-Step System Architecture */}
+        <section id="mimari" className="lp-section lp-section--muted">
+          <div className="lp-container">
+            <div className="lp-section-head">
+              <p className="lp-kicker">Sistem Mimarisi · 4 Katman</p>
+              <h2 className="lp-h2">İstekten veritabanına tek yönlü güvenlik hattı.</h2>
+              <p className="lp-lead">
+                Katmanlara tıklayarak her bileşenin sorumluluk sınırını ve veri sözleşmesini
+                inceleyin.
+              </p>
+            </div>
+
+            <div className="lp-arch-pipeline" role="tablist" aria-label="Mimari katmanlar">
+              {ARCHITECTURE_NODES.map((node, idx) => {
+                const NodeIcon = node.Icon;
+                const active = activeArchNode === node.id;
+                return (
+                  <React.Fragment key={node.id}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={`lp-arch-node ${active ? 'is-active' : ''}`}
+                      onClick={() => setActiveArchNode(node.id)}
+                    >
+                      <span className="lp-arch-step">{node.step}</span>
+                      <span className="lp-arch-icon">
+                        <NodeIcon width={18} height={18} strokeWidth={ICON_SW} />
+                      </span>
+                      <span className="lp-arch-title">{node.title}</span>
+                      <span className="lp-arch-sub">{node.subtitle}</span>
+                    </button>
+                    {idx < ARCHITECTURE_NODES.length - 1 && (
+                      <div className="lp-arch-link" aria-hidden="true">
+                        <IconArrowRight width={16} height={16} strokeWidth={ICON_SW} />
+                      </div>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+
+            <div className="lp-arch-detail" role="tabpanel">
+              <div>
+                <p className="lp-arch-detail-kicker">
+                  Katman {activeArch.step} · {activeArch.subtitle}
+                </p>
+                <h3 className="lp-h3">{activeArch.title}</h3>
+                <p className="lp-body">{activeArch.description}</p>
+              </div>
+              <ul className="lp-arch-specs">
+                {activeArch.specs.map((spec) => (
+                  <li key={spec}>
+                    <IconCheck width={15} height={15} strokeWidth={ICON_SW} />
+                    <span>{spec}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        {/* Section: Security Bento Grid */}
+        <section id="guvenlik" className="lp-section">
+          <div className="lp-container">
+            <div className="lp-section-head">
+              <p className="lp-kicker">Güvenlik & Yönetişim</p>
+              <h2 className="lp-h2">Varsayılan olarak izole, denetlenebilir ve şeffaf.</h2>
+            </div>
+
+            <div className="lp-bento">
+              <div className="lp-bento-card lp-bento-card--wide">
+                <div className="lp-bento-icon">
+                  <IconShield width={20} height={20} strokeWidth={ICON_SW} />
+                </div>
+                <h3 className="lp-bento-title">Zero-Trust Multi-Tenant Bariyeri</h3>
+                <p className="lp-bento-text">
+                  İstemciden gönderilen hiçbir şirket parametresine güvenilmez. Tüm okuma,
+                  yazma ve raporlama sorguları imzalı JWT içindeki <code>OrganizationId</code>{' '}
+                  ile filtrelenir. Hiyerarşik rol yapısı (Patron = 100, yönetici, lider ve
+                  uzman kademeleri) yetki sınırlarını deterministik biçimde uygular.
+                </p>
+                <div className="lp-bento-stats">
+                  <div>
+                    <span className="lp-stat-num">404</span>
+                    <span className="lp-stat-label">Çapraz kiracı yanıtı</span>
+                  </div>
+                  <div>
+                    <span className="lp-stat-num">100</span>
+                    <span className="lp-stat-label">Patron yetki tavanı</span>
+                  </div>
+                  <div>
+                    <span className="lp-stat-num">0</span>
+                    <span className="lp-stat-label">Düz metin mesaj</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="lp-bento-card">
+                <div className="lp-bento-icon">
+                  <IconKey width={20} height={20} strokeWidth={ICON_SW} />
+                </div>
+                <h3 className="lp-bento-title">AES-256-GCM at Rest</h3>
+                <p className="lp-bento-text">
+                  Her mesaj 12B rastgele nonce, 16B authentication tag ve bağlama özel AAD
+                  ile şifrelenerek diskte korunur.
+                </p>
+              </div>
+
+              <div className="lp-bento-card">
+                <div className="lp-bento-icon">
+                  <IconEye width={20} height={20} strokeWidth={ICON_SW} />
+                </div>
+                <h3 className="lp-bento-title">Şirket İçi Salt-Okunur Şeffaflık</h3>
+                <p className="lp-bento-text">
+                  Aynı şirket altındaki ekipler birbirinin kapasitesini ve iş dağılımını
+                  değişiklik riski olmadan izleyebilir.
+                </p>
+              </div>
+
+              <div className="lp-bento-card">
+                <div className="lp-bento-icon">
+                  <IconHistory width={20} height={20} strokeWidth={ICON_SW} />
+                </div>
+                <h3 className="lp-bento-title">Değiştirilemez Denetim İzi</h3>
+                <p className="lp-bento-text">
+                  Kullanıcı transferi, rol değişimi, ekip devri ve sprint kapanışları
+                  zaman damgalı Audit Log kaydında saklanır.
+                </p>
+              </div>
+
+              <div className="lp-bento-card">
+                <div className="lp-bento-icon">
+                  <IconUsers width={20} height={20} strokeWidth={ICON_SW} />
+                </div>
+                <h3 className="lp-bento-title">Sektöre Özgü Organizasyon</h3>
+                <p className="lp-bento-text">
+                  Şirket türüne bağlı departman şablonları ve sayısal hiyerarşili rol
+                  tanımlarıyla hızlı kurumsal kurulum.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Final Conversion CTA */}
+        <section id="demo" className="lp-section lp-section--cta">
+          <div className="lp-container">
+            <div className="lp-cta-panel">
+              <div>
+                <p className="lp-cta-kicker">Kurumsal Çalışma Alanı</p>
+                <h2 className="lp-cta-title">Şirketini dakikalar içinde güvenli olarak kur.</h2>
+                <p className="lp-cta-sub">
+                  Kendi sektörüne uygun departmanlarla başla, ekiplerini oluştur ve tüm iş
+                  akışını tek izole ortamda yönet.
+                </p>
+              </div>
+              <div className="lp-cta-actions">
+                <Link to="/register" className="lp-btn lp-btn--primary lp-btn--lg">
                   <span>Şirketini Oluştur</span>
                   <IconArrowRight width={16} height={16} strokeWidth={ICON_SW} />
                 </Link>
-                <Link to="/login" className="ash-lp-btn ash-lp-btn--glass ash-lp-btn--lg">
-                  <span>Giriş Yap</span>
+                <Link to="/login" className="lp-btn lp-btn--cta-ghost lp-btn--lg">
+                  Giriş Yap
                 </Link>
-                <a href="#mimari" className="ash-lp-hero-anchor">
-                  <span>Mimariyi İncele</span>
-                  <IconArrowDown width={14} height={14} />
-                </a>
-              </div>
-            </div>
-
-            {/* Interactive 3D-Tilt Hero Showcase */}
-            <div className="ash-lp-showcase-stage">
-              <div
-                ref={showcaseRef}
-                className="ash-lp-showcase"
-                onMouseMove={handleShowcaseMove}
-                onMouseLeave={handleShowcaseLeave}
-              >
-                <div className="ash-lp-showcase-spotlight" aria-hidden="true" />
-
-                <div className="ash-lp-showcase-chrome">
-                  <div className="ash-lp-chrome-dots" aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                  <div className="ash-lp-chrome-address ash-lp-mono">ashure.app / workspace</div>
-                  <span className="ash-lp-sample-tag ash-lp-sample-tag--dark">Örnek Önizleme</span>
-                </div>
-
-                <div className="ash-lp-showcase-tabs" role="tablist" aria-label="ASHURE önizleme sekmeleri">
-                  {HERO_TABS.map((tab) => {
-                    const TabIcon = tab.icon;
-                    const active = heroTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        className={`ash-lp-showcase-tab ${active ? 'is-active' : ''}`}
-                        onClick={() => setHeroTab(tab.id)}
-                      >
-                        <TabIcon width={14} height={14} strokeWidth={ICON_SW} />
-                        <span>{tab.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="ash-lp-showcase-body" key={heroTab} role="tabpanel">
-                  {heroTab === 'board' && (
-                    <div className="ash-lp-preview-board">
-                      <div className="ash-lp-preview-head">
-                        <span>Aktif Sprint — Work Item Kırılımı</span>
-                        <span className="ash-lp-mono">ParentId · Self-Ref</span>
-                      </div>
-                      <div className="ash-lp-board-list">
-                        {BOARD_SAMPLE_ITEMS.map((item) => {
-                          const RowIcon = item.Icon;
-                          return (
-                            <div
-                              key={item.code}
-                              className={`ash-lp-board-row ash-lp-board-row--${item.type.toLowerCase()} ${item.highlight ? 'is-highlight' : ''}`}
-                            >
-                              <div className="ash-lp-board-row-main">
-                                <RowIcon width={14} height={14} strokeWidth={ICON_SW} />
-                                <span className="ash-lp-mono ash-lp-board-code">{item.code}</span>
-                                <span className="ash-lp-board-title">{item.title}</span>
-                              </div>
-                              <div className="ash-lp-board-row-meta">
-                                {item.points && <span className="ash-lp-mono ash-lp-board-sp">{item.points}</span>}
-                                <span className={`ash-lp-status ash-lp-status--${item.status.toLowerCase()}`}>
-                                  {item.statusLabel}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {heroTab === 'transparency' && (
-                    <div className="ash-lp-preview-transparency">
-                      <div className="ash-lp-preview-head">
-                        <span>Sarrafoğlu Aş — Ekip Çalışma Özeti</span>
-                        <span className="ash-lp-mono">Read-Only</span>
-                      </div>
-                      <div className="ash-lp-bar-list">
-                        {TRANSPARENCY_SAMPLE_TEAMS.map((team) => {
-                          const ratio = team.assigned > 0 ? Math.round((team.completed / team.assigned) * 100) : 0;
-                          return (
-                            <div key={team.name} className="ash-lp-bar-item">
-                              <div className="ash-lp-bar-top">
-                                <span className="ash-lp-bar-name">{team.name}</span>
-                                <span className="ash-lp-mono ash-lp-bar-stats">
-                                  {team.assigned > 0 ? `${team.completed} / ${team.assigned} SP · %${ratio}` : team.emptyLabel}
-                                </span>
-                              </div>
-                              <div className="ash-lp-bar-track">
-                                <div
-                                  className="ash-lp-bar-fill"
-                                  style={{
-                                    width: `${team.assigned > 0 ? Math.max(6, ratio) : 0}%`,
-                                    backgroundColor: team.color,
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {heroTab === 'messaging' && (
-                    <div className="ash-lp-preview-msg">
-                      <div className="ash-lp-preview-head">
-                        <span className="ash-lp-msg-subject">
-                          <IconMessage width={14} height={14} strokeWidth={ICON_SW} />
-                          <span>Konu: Story #12 Log Doğrulaması</span>
-                        </span>
-                        <span className="ash-lp-cipher-lock-label">
-                          <IconLock width={12} height={12} strokeWidth={ICON_SW} />
-                          <span>AES-256-GCM</span>
-                        </span>
-                      </div>
-                      <div className="ash-lp-msg-bubble">
-                        <div className="ash-lp-msg-sender">
-                          <span>Platform Lideri</span>
-                          <span className="ash-lp-mono">AAD = org:101</span>
-                        </div>
-                        <p>
-                          <span className="ash-lp-dark-tag">@guvenlik.lideri</span> incelemesi tamamlandı.{' '}
-                          <span className="ash-lp-dark-tag">#Story #12</span> üzerindeki ProblemDetails yanıtları doğrulandı.
-                        </p>
-                      </div>
-                      <div className="ash-lp-msg-meta-row ash-lp-mono">
-                        <span>Nonce: 12B</span>
-                        <span aria-hidden="true">·</span>
-                        <span>AuthTag: 16B</span>
-                        <span aria-hidden="true">·</span>
-                        <span>Audit Logs: Meta Veri</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* C. SCROLLYTELLING FEATURES SECTION */}
-        <section className="ash-lp-section ash-lp-section--light" id="ozellikler">
-          <div className="ash-lp-container">
-            <div className="ash-lp-section-head ash-lp-reveal">
-              <p className="ash-lp-kicker">Ürün Mimarisi</p>
-              <h2 className="ash-lp-section-title">Kaydırarak dört temel yeteneği keşfedin</h2>
-              <p className="ash-lp-section-desc">
-                Her katman, çoklu şirket izolasyonundan şifreli mesajlaşmaya kadar tek bir veri modeli üzerinde birlikte çalışır.
-              </p>
-            </div>
-
-            <div className="ash-lp-scrolly-layout">
-              <div className="ash-lp-chapters">
-                {FEATURE_CHAPTERS.map((chapter, idx) => {
-                  const ChapterIcon = chapter.icon;
-                  const isActive = activeChapter === idx;
-                  return (
-                    <article
-                      key={chapter.id}
-                      ref={(el) => {
-                        chapterRefs.current[idx] = el;
-                      }}
-                      data-chapter-index={idx}
-                      className={`ash-lp-chapter ${isActive ? 'is-active' : ''}`}
-                      onClick={() => setActiveChapter(idx)}
-                    >
-                      <div className="ash-lp-chapter-head">
-                        <span className="ash-lp-chapter-num ash-lp-mono">{chapter.index}</span>
-                        <span className="ash-lp-chapter-icon" aria-hidden="true">
-                          <ChapterIcon width={18} height={18} strokeWidth={ICON_SW} />
-                        </span>
-                        <h3>{chapter.title}</h3>
-                      </div>
-                      <p className="ash-lp-chapter-text">{chapter.summary}</p>
-                      <div className="ash-lp-chapter-meta ash-lp-mono">{chapter.meta}</div>
-
-                      {/* Inline visual shown only on mobile/tablet stacked view */}
-                      <div className="ash-lp-chapter-inline-visual">
-                        <FeatureVisualPanel
-                          chapterIndex={idx}
-                          kanbanStepIdx={kanbanStepIdx}
-                          onAdvanceKanban={handleAdvanceKanban}
-                          depCompleted={depCompleted}
-                          onToggleDep={handleToggleDep}
-                          depShaking={depShaking}
-                          depMessage={depMessage}
-                          onTryCloseLocked={handleTryCloseLocked}
-                          showCipherRaw={showCipherRaw}
-                          onToggleCipher={setShowCipherRaw}
-                        />
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-
-              {/* Sticky Simulation Stage (Desktop) */}
-              <div className="ash-lp-sticky-stage">
-                <div className="ash-lp-sticky-inner">
-                  <div className="ash-lp-sticky-panel" key={activeChapter}>
-                    <FeatureVisualPanel
-                      chapterIndex={activeChapter}
-                      kanbanStepIdx={kanbanStepIdx}
-                      onAdvanceKanban={handleAdvanceKanban}
-                      depCompleted={depCompleted}
-                      onToggleDep={handleToggleDep}
-                      depShaking={depShaking}
-                      depMessage={depMessage}
-                      onTryCloseLocked={handleTryCloseLocked}
-                      showCipherRaw={showCipherRaw}
-                      onToggleCipher={setShowCipherRaw}
-                    />
-                  </div>
-                  <div className="ash-lp-chapter-dots" role="tablist" aria-label="Özellik bölümleri">
-                    {FEATURE_CHAPTERS.map((c, idx) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={activeChapter === idx}
-                        aria-label={`${c.index} — ${c.title}`}
-                        className={`ash-lp-chapter-dot-btn ${activeChapter === idx ? 'is-active' : ''}`}
-                        onClick={() => setActiveChapter(idx)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* D. SYSTEM ARCHITECTURE & DATA FLOW */}
-        <section className="ash-lp-section ash-lp-section--dark" id="mimari">
-          <div className="ash-lp-blueprint-grid ash-lp-blueprint-grid--subtle" aria-hidden="true" />
-          <div className="ash-lp-container ash-lp-relative">
-            <div className="ash-lp-section-head ash-lp-section-head--dark ash-lp-reveal">
-              <p className="ash-lp-kicker ash-lp-kicker--dark">Veri Akışı</p>
-              <h2 className="ash-lp-section-title ash-lp-section-title--dark">
-                İstemciden veritabanına dört güvenlik halkası
-              </h2>
-              <p className="ash-lp-section-desc ash-lp-section-desc--dark">
-                Düğümlere tıklayarak veya üzerine gelerek her katmanın görevini inceleyin.
-              </p>
-            </div>
-
-            <div className="ash-lp-arch-wrap ash-lp-reveal">
-              {/* Animated SVG Signal Flow Path (Desktop) */}
-              <svg className="ash-lp-arch-svg" viewBox="0 0 1000 32" preserveAspectRatio="none" aria-hidden="true">
-                <line x1="60" y1="16" x2="940" y2="16" stroke="rgba(148, 163, 184, 0.25)" strokeWidth="2" />
-                <line
-                  x1="60"
-                  y1="16"
-                  x2="940"
-                  y2="16"
-                  stroke="#38BDF8"
-                  strokeWidth="2.5"
-                  strokeDasharray="16 140"
-                  className="ash-lp-signal-line"
-                />
-              </svg>
-
-              <div className="ash-lp-arch-grid">
-                {ARCHITECTURE_NODES.map((node, idx) => {
-                  const NodeIcon = node.icon;
-                  const active = activeArchNode === idx;
-                  return (
-                    <button
-                      key={node.id}
-                      type="button"
-                      className={`ash-lp-arch-node ${active ? 'is-active' : ''}`}
-                      onClick={() => setActiveArchNode(idx)}
-                      onMouseEnter={() => setActiveArchNode(idx)}
-                      aria-pressed={active}
-                    >
-                      <div className="ash-lp-arch-node-top">
-                        <span className="ash-lp-arch-icon" aria-hidden="true">
-                          <NodeIcon width={18} height={18} strokeWidth={ICON_SW} />
-                        </span>
-                        <span className="ash-lp-mono ash-lp-arch-step">{node.step}</span>
-                      </div>
-                      <span className="ash-lp-arch-title">{node.title}</span>
-                      <span className="ash-lp-mono ash-lp-arch-sub">{node.subtitle}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="ash-lp-arch-detail" key={selectedArch.id} aria-live="polite">
-              <span className="ash-lp-arch-detail-name">{selectedArch.title}:</span>
-              <span>{selectedArch.description}</span>
-            </div>
-
-            <p className="ash-lp-arch-footnote">
-              Veritabanına istemciden asla doğrudan erişilmez; her sorgu JWT içinden alınan{' '}
-              <code className="ash-lp-inline-code">OrganizationId</code> filtresiyle servis katmanından geçer.
-            </p>
-          </div>
-        </section>
-
-        {/* E. SECURITY & DESIGN DISCIPLINE BENTO GRID */}
-        <section className="ash-lp-section ash-lp-section--light" id="guvenlik">
-          <div className="ash-lp-container">
-            <div className="ash-lp-section-head ash-lp-reveal">
-              <p className="ash-lp-kicker">Mühendislik Disiplini</p>
-              <h2 className="ash-lp-section-title">Güvenlik ve sade tasarım varsayılan olarak gelir</h2>
-              <p className="ash-lp-section-desc">
-                Üretim güvenliği başlıklarından içeriksiz denetim kayıtlarına kadar tüm yapı sıfırdan disiplinli biçimde tasarlandı.
-              </p>
-            </div>
-
-            <div className="ash-lp-bento-grid">
-              <article
-                className="ash-lp-bento-card ash-lp-bento-card--wide ash-lp-reveal"
-                onMouseMove={handleSpotlightMove}
-              >
-                <div className="ash-lp-bento-spotlight" aria-hidden="true" />
-                <div className="ash-lp-bento-icon" aria-hidden="true">
-                  <IconShield width={20} height={20} strokeWidth={ICON_SW} />
-                </div>
-                <h3>Faz 5 Güvenlik Sertleştirme</h3>
-                <p>
-                  Uygulama genelinde sıkı HTTP güvenlik başlıkları, CSP politikası, önbellek engelleme (Cache-Control: no-store),
-                  istek hız sınırlaması (Rate Limiting), XSS / ReDoS koruması ve stack trace gizleyen RFC 7807 ProblemDetails yanıtları uygulanır.
-                </p>
-                <div className="ash-lp-bento-specs ash-lp-mono">
-                  <span>HTTP Security Headers</span>
-                  <span aria-hidden="true">·</span>
-                  <span>CSP</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Rate Limiting</span>
-                  <span aria-hidden="true">·</span>
-                  <span>ProblemDetails</span>
-                </div>
-              </article>
-
-              <article
-                className="ash-lp-bento-card ash-lp-reveal"
-                onMouseMove={handleSpotlightMove}
-              >
-                <div className="ash-lp-bento-spotlight" aria-hidden="true" />
-                <div className="ash-lp-bento-icon" aria-hidden="true">
-                  <IconHistory width={20} height={20} strokeWidth={ICON_SW} />
-                </div>
-                <h3>İçeriksiz Audit Logs</h3>
-                <p>
-                  Düz metin mesaj, parola, token veya anahtar asla loglanmaz; yalnızca işlem meta verisi saklanır.
-                </p>
-                <div className="ash-lp-bento-specs ash-lp-mono">
-                  <span>Actor</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Action</span>
-                  <span aria-hidden="true">·</span>
-                  <span>EntityType</span>
-                  <span aria-hidden="true">·</span>
-                  <span>CreatedAt</span>
-                </div>
-              </article>
-
-              <article
-                className="ash-lp-bento-card ash-lp-reveal"
-                onMouseMove={handleSpotlightMove}
-              >
-                <div className="ash-lp-bento-spotlight" aria-hidden="true" />
-                <div className="ash-lp-bento-icon" aria-hidden="true">
-                  <IconDatabase width={20} height={20} />
-                </div>
-                <h3>12 Tablolu İzole Şema (ER Uyumu)</h3>
-                <p>
-                  Tüm tablolarda OrganizationId tenant anahtarı, MessageParticipants erişim kontrolü ve parametreli sorgular bulunur.
-                </p>
-                <div className="ash-lp-bento-specs ash-lp-mono">
-                  <span>OrganizationId</span>
-                  <span aria-hidden="true">·</span>
-                  <span>MessageParticipants</span>
-                </div>
-              </article>
-
-              <article
-                className="ash-lp-bento-card ash-lp-bento-card--wide ash-lp-reveal"
-                onMouseMove={handleSpotlightMove}
-              >
-                <div className="ash-lp-bento-spotlight" aria-hidden="true" />
-                <div className="ash-lp-bento-icon" aria-hidden="true">
-                  <IconAccessibility width={20} height={20} />
-                </div>
-                <h3>Sıfır Emoji &amp; Erişilebilir Arayüz</h3>
-                <p>
-                  Tutarlı Lucide vektör SVG ikon standardı, 12–16px oval köşeler, klavye kullanıcıları için belirgin :focus-visible
-                  odak halkası, prefers-reduced-motion uyumu ve 768px–1280px+ responsive düzen korunur.
-                </p>
-                <div className="ash-lp-bento-specs ash-lp-mono">
-                  <span>Lucide SVG</span>
-                  <span aria-hidden="true">·</span>
-                  <span>:focus-visible</span>
-                  <span aria-hidden="true">·</span>
-                  <span>prefers-reduced-motion</span>
-                </div>
-              </article>
-            </div>
-          </div>
-        </section>
-
-        {/* F. FINAL CTA */}
-        <section className="ash-lp-cta-section" id="demo">
-          <div className="ash-lp-container">
-            <div className="ash-lp-cta-card ash-lp-reveal">
-              <div className="ash-lp-cta-halo" aria-hidden="true" />
-              <div className="ash-lp-cta-content">
-                <h2 className="ash-lp-cta-title">
-                  Ekibiniz için izole, şeffaf ve şifreli çalışma alanını bugün oluşturun.
-                </h2>
-                <p className="ash-lp-cta-desc">
-                  Bir şirket hesabı açarak ilk Patron rolünü tanımlayın ve Sprint Board, Şeffaflık ile şifreli mesajlaşma deneyimini hemen test edin.
-                </p>
-                <div className="ash-lp-cta-actions">
-                  <Link to="/register" className="ash-lp-btn ash-lp-btn--primary ash-lp-btn--lg">
-                    <span>Şirketini Oluştur</span>
-                    <IconArrowUpRight width={16} height={16} strokeWidth={ICON_SW} />
-                  </Link>
-                  <Link to="/login" className="ash-lp-btn ash-lp-btn--glass ash-lp-btn--lg">
-                    <span>Giriş Yap</span>
-                  </Link>
-                </div>
               </div>
             </div>
           </div>
         </section>
       </main>
 
-      {/* MINIMAL CORPORATE FOOTER */}
-      <footer className="ash-lp-footer">
-        <div className="ash-lp-container ash-lp-footer-inner">
-          <div className="ash-lp-footer-brand">
-            <Link to="/" className="ash-lp-brand ash-lp-brand--footer">
-              <span className="ash-lp-brand-mark ash-lp-brand-mark--sm">
-                <BrandMark size={16} />
-              </span>
-              <span className="ash-lp-brand-name">ASHURE</span>
-            </Link>
-            <div className="ash-lp-footer-credit">
-              <span>TASFAB</span>
-              <span aria-hidden="true">·</span>
-              <span>İstanbul Kültür Üniversitesi — Bilgisayar Mühendisliği</span>
-              <span aria-hidden="true">·</span>
-              <span>Bekir Sarrafoğlu</span>
+      {/* Quiet Corporate Footer */}
+      <footer className="lp-footer">
+        <div className="lp-container lp-footer-inner">
+          <div className="lp-footer-brand">
+            <div className="lp-brand lp-brand--footer">
+              <BrandMark />
+              <span className="lp-brand-wordmark">ASHURE</span>
             </div>
+            <p className="lp-footer-credit">
+              TASFAB · İstanbul Kültür Üniversitesi — Bilgisayar Mühendisliği · Bekir Sarrafoğlu
+            </p>
           </div>
-
-          <div className="ash-lp-footer-links">
-            {NAV_LINKS.map((item) => (
-              <a key={item.id} href={`#${item.id}`} className="ash-lp-footer-link">
-                {item.label}
-              </a>
-            ))}
-            <button type="button" className="ash-lp-top-btn" onClick={scrollToTop} aria-label="Sayfanın üstüne dön">
-              <IconArrowUp width={14} height={14} />
+          <div className="lp-footer-links">
+            <Link to="/login">Giriş Yap</Link>
+            <Link to="/register">Şirketini Oluştur</Link>
+            <button
+              type="button"
+              className="lp-footer-top"
+              onClick={() => scrollToId('sahne')}
+            >
               <span>Yukarı Dön</span>
+              <IconChevronUp width={14} height={14} strokeWidth={ICON_SW} />
             </button>
           </div>
         </div>

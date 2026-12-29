@@ -23,17 +23,22 @@ const SCOPE_OPTIONS = [
   { value: 'TEAM', label: 'Kendi Ekibi (TEAM)' },
 ];
 
+const SCOPE_LABELS = {
+  COMPANY: 'Tüm Şirket',
+  DEPARTMENT: 'Departman',
+  TEAM: 'Ekip',
+};
+
 function buildScopePreview(level, scopeType) {
   const lv = Number(level) || 1;
-  const maxSub = Math.max(lv - 1, 0);
-  if (lv >= 100) return 'Seviye 100 — Tüm şirket üzerinde mutlak yönetici yetkisi (Patron).';
+  if (lv >= 100) return 'Tüm şirket üzerinde tam yönetici yetkisi (Patron).';
   if (scopeType === 'COMPANY') {
-    return `Seviye ${lv} — Tüm şirketteki ${maxSub} ve altı rolleri yönetebilir.`;
+    return 'Tüm şirketteki alt rolleri yönetebilir.';
   }
   if (scopeType === 'DEPARTMENT') {
-    return `Seviye ${lv} — Kendi departmanı ve alt departmanlarındaki ${maxSub} ve altı rolleri yönetebilir.`;
+    return 'Kendi departmanı ve alt departmanlarındaki rolleri yönetebilir.';
   }
-  return `Seviye ${lv} — Kendi ekibindeki ${maxSub} ve altı rolleri yönetebilir.`;
+  return 'Kendi ekibindeki alt rolleri yönetebilir.';
 }
 
 export default function CompanySettingsPage() {
@@ -248,7 +253,7 @@ export default function CompanySettingsPage() {
       <div className="cset-denied">
         <IconShield width={28} height={28} />
         <h2>Yetkisiz Erişim</h2>
-        <p>Şirket ayarlarına yalnızca Patron (Lv 100) rolü erişebilir.</p>
+        <p>Şirket ayarlarına yalnızca Patron rolü erişebilir.</p>
       </div>
     );
   }
@@ -420,7 +425,7 @@ export default function CompanySettingsPage() {
           {activeTab === 'roles' && (
             <div className="cset-card">
               <div className="cset-card-head">
-                <h2>Roller & Sayısal Hiyerarşi</h2>
+                <h2>Roller & Yetki Yapısı</h2>
                 <button type="button" className="btn-primary" onClick={openNewRole}>
                   <IconPlus width={15} height={15} />
                   <span>Rol Ekle</span>
@@ -432,10 +437,9 @@ export default function CompanySettingsPage() {
                   <thead>
                     <tr>
                       <th>Rol Adı</th>
-                      <th>Seviye</th>
-                      <th>Yetki Kapsamı</th>
-                      <th>Açıklama</th>
-                      <th style={{ width: 96, textAlign: 'right' }}>İşlem</th>
+                      <th>Kapsam</th>
+                      <th>Yetki Özeti</th>
+                      <th style={{ width: 88, textAlign: 'right' }}>İşlem</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -451,10 +455,7 @@ export default function CompanySettingsPage() {
                             <span>{r.name}</span>
                           </span>
                         </td>
-                        <td>
-                          <span className="role-level-chip tabular-nums">Lv {r.hierarchyLevel}</span>
-                        </td>
-                        <td><span className="dept-chip">{r.scopeType}</span></td>
+                        <td><span className="dept-chip">{SCOPE_LABELS[r.scopeType] || r.scopeType}</span></td>
                         <td className="cset-muted">{buildScopePreview(r.hierarchyLevel, r.scopeType)}</td>
                         <td style={{ textAlign: 'right' }}>
                           {!r.isPatron && (
@@ -530,7 +531,7 @@ export default function CompanySettingsPage() {
             </div>
             <div className="cset-field-row">
               <div className="cset-field">
-                <label>Hiyerarşi Seviyesi (1–99)</label>
+                <label>Yetki Sırası (1–99, sadece sıralama için)</label>
                 <input
                   type="number"
                   min={1}

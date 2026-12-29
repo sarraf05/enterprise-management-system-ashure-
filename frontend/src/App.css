@@ -28,7 +28,7 @@
 .main-content {
   flex: 1;
   min-width: 0;
-  padding: 24px 28px 40px;
+  padding: 22px 24px 36px;
   max-width: 1440px;
   width: 100%;
   margin-left: auto;
@@ -36,21 +36,20 @@
   scrollbar-gutter: stable;
 }
 
-/* Global Portal-safe Hierarchy & Dept chips */
+/* Global Portal-safe Role & Dept tags (refined executive styling) */
 .role-level-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: var(--radius-pill);
+  border-radius: 6px;
   font-size: 0.72rem;
   font-weight: 600;
-  line-height: 1.4;
-  border: 1px solid #E2E8F0;
-  background: #F8FAFC;
+  line-height: 1.45;
+  border: 1px solid var(--color-border);
+  background: #FFFFFF;
   color: #334155;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
 .dept-chip {
@@ -58,13 +57,13 @@
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: var(--radius-pill);
+  border-radius: 6px;
   font-size: 0.72rem;
   font-weight: 500;
-  line-height: 1.4;
-  background: #F1F5F9;
+  line-height: 1.45;
+  background: #F1F4F9;
   color: #334155;
-  border: 1px solid #E2E8F0;
+  border: 1px solid transparent;
   white-space: nowrap;
 }
 

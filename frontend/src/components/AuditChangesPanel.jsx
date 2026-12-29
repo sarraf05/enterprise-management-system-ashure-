@@ -174,8 +174,6 @@ export default function AuditChangesPanel({ initialScope = 'all' }) {
                 : [];
             const roleClass =
               item.actorRole === 'Leader' ? 'role-leader' : 'role-patron';
-            const actorLv = item.actorHierarchyLevel ?? null;
-            const targetLv = item.targetHierarchyLevel ?? null;
             return (
               <div
                 key={item.id}
@@ -186,12 +184,9 @@ export default function AuditChangesPanel({ initialScope = 'all' }) {
                     <span className="acp-actor">
                       {item.actorName || item.userName || 'Sistem'}
                     </span>
-                    <span className={`acp-role-chip ${roleClass} tabular-nums`}>
-                      {item.actorRole || 'Patron'}{actorLv !== null ? ` · Lv ${actorLv}` : ''}
+                    <span className={`acp-role-chip ${roleClass}`}>
+                      {item.actorRole || 'Patron'}
                     </span>
-                    {targetLv !== null && (
-                      <span className="role-level-chip tabular-nums">Hedef Lv {targetLv}</span>
-                    )}
                     <span className="acp-action-chip">
                       {item.actionLabel || item.action}
                     </span>

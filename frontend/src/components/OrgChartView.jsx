@@ -63,8 +63,8 @@ function DeptNode({ node, depth = 0, onSelectDept, onSelectUser }) {
                   onClick={() => onSelectUser(m)}
                 >
                   <span className="orgc-member-name">{m.fullName || m.username}</span>
-                  <span className="orgc-member-role tabular-nums">
-                    {m.roleName || m.role} · Lv {m.hierarchyLevel ?? '-'}
+                  <span className="orgc-member-role">
+                    {m.roleName || m.role}
                   </span>
                 </button>
               ))}
@@ -147,7 +147,7 @@ export default function OrgChartView({ embedded = false }) {
           {/* Executives (Level 75-100) */}
           {executives.length > 0 && (
             <section className="orgc-section">
-              <div className="orgc-section-label">Üst Yönetim (Lv 75–100)</div>
+              <div className="orgc-section-label">Üst Yönetim</div>
               <div className="orgc-exec-grid">
                 {executives.map((exec) => (
                   <button
@@ -160,8 +160,8 @@ export default function OrgChartView({ embedded = false }) {
                       <span className="orgc-exec-name">{exec.fullName || exec.username}</span>
                       {exec.hierarchyLevel >= 100 && <IconCrown width={14} height={14} style={{ color: '#D97706' }} />}
                     </div>
-                    <span className="orgc-exec-role tabular-nums">
-                      {exec.roleName || exec.role} · Lv {exec.hierarchyLevel ?? '-'}
+                    <span className="orgc-exec-role">
+                      {exec.roleName || exec.role}
                     </span>
                   </button>
                 ))}
@@ -203,8 +203,8 @@ export default function OrgChartView({ embedded = false }) {
                     onClick={() => setSelected({ kind: 'user', data: u })}
                   >
                     <span className="orgc-member-name">{u.fullName || u.username}</span>
-                    <span className="orgc-member-role tabular-nums">
-                      {u.roleName || u.role} · Lv {u.hierarchyLevel ?? '-'}
+                    <span className="orgc-member-role">
+                      {u.roleName || u.role}
                     </span>
                   </button>
                 ))}
@@ -248,8 +248,8 @@ export default function OrgChartView({ embedded = false }) {
                   <strong>@{selected.data.username}</strong>
                 </div>
                 <div className="orgc-drawer-row">
-                  <span>Rol / Seviye</span>
-                  <strong className="tabular-nums">{selected.data.roleName || selected.data.role} · Lv {selected.data.hierarchyLevel ?? '-'}</strong>
+                  <span>Rol</span>
+                  <strong>{selected.data.roleName || selected.data.role}</strong>
                 </div>
                 {selected.data.scopeType && (
                   <div className="orgc-drawer-row">

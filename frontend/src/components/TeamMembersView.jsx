@@ -267,58 +267,12 @@ export default function TeamMembersView({
       ? Math.round((kpis.onTrackMembersCount / kpis.assignedMembersCount) * 100)
       : null;
 
-  if (isLoading) {
-    return (
-      <div className="tmv-container" aria-busy="true">
-        <div className="tmv-skeleton-bar" />
-        <div className="tmv-kpi-grid">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="tmv-skeleton-card tmv-skeleton-kpi" />
-          ))}
-        </div>
-        <div className="tmv-charts-grid">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="tmv-skeleton-card tmv-skeleton-chart" />
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  if (activeError && !summary && effectiveMembers.length === 0) {
-    return (
-      <div className="tmv-state tmv-error">
-        <IconAlert width={24} height={24} />
-        <p>{activeError}</p>
-        <button
-          type="button"
-          className="tmv-btn-retry"
-          onClick={() => {
-            fetchSummary(range);
-            if (onRetry) onRetry();
-          }}
-        >
-          Tekrar Dene
-        </button>
-      </div>
-    );
-  }
-
-  if (!readOnly && scope === 'org') {
-    return (
-      <Suspense fallback={<SkeletonSection rows={5} label="Şirket geneli ekip şeffaflığı yükleniyor..." />}>
-        <OrgTransparencyView
-          currentTeamId={teamId}
-          onSwitchToTeamView={() => setScope('team')}
-        />
-      </Suspense>
-    );
-  }
+  const showScopeBar = !readOnly;
 
   return (
     <div className="tmv-container">
       {/* 0. Görünüm Kapsam Anahtarı: Bu Ekip | Tüm Ekipler (Şirket) */}
-      {!readOnly && (
+      {showScopeBar && (
         <div className="tmv-scope-bar">
           <div className="tmv-scope-switch" role="tablist" aria-label="Şeffaflık kapsamı">
             <button
@@ -350,6 +304,42 @@ export default function TeamMembersView({
           )}
         </div>
       )}
+
+      {!readOnly && scope === 'org' ? (
+        <Suspense fallback={<SkeletonSection rows={5} label="Şirket geneli ekip şeffaflığı yükleniyor..." />}>
+          <OrgTransparencyView currentTeamId={teamId} />
+        </Suspense>
+      ) : isLoading ? (
+        <div className="tmv-container" aria-busy="true">
+          <div className="tmv-skeleton-bar" />
+          <div className="tmv-kpi-grid">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="tmv-skeleton-card tmv-skeleton-kpi" />
+            ))}
+          </div>
+          <div className="tmv-charts-grid">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="tmv-skeleton-card tmv-skeleton-chart" />
+            ))}
+          </div>
+        </div>
+      ) : activeError && !summary && effectiveMembers.length === 0 ? (
+        <div className="tmv-state tmv-error">
+          <IconAlert width={24} height={24} />
+          <p>{activeError}</p>
+          <button
+            type="button"
+            className="tmv-btn-retry"
+            onClick={() => {
+              fetchSummary(range);
+              if (onRetry) onRetry();
+            }}
+          >
+            Tekrar Dene
+          </button>
+        </div>
+      ) : (
+        <>
 
       {/* 1. Üst Kontrol Şeridi */}
       <div className="tmv-control-bar">
@@ -944,6 +934,8 @@ export default function TeamMembersView({
           if (onRetry) await onRetry();
         }}
       />
+        </>
+      )}
     </div>
   );
 }

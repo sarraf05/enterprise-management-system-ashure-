@@ -198,19 +198,19 @@
 .orgc-member-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 999px;
+  gap: 8px;
+  padding: 6px 11px;
+  border-radius: 8px;
   background: #FFFFFF;
-  border: 1px solid #E2E8F0;
-  font-size: 0.77rem;
+  border: 1px solid var(--color-border);
+  font-size: 0.78rem;
   color: #0F172A;
   transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 
 .orgc-member-pill:hover {
-  border-color: #0078D4;
-  background: #EFF6FC;
+  border-color: var(--color-primary);
+  background: #EDF6FD;
 }
 
 .orgc-member-name {
@@ -218,8 +218,8 @@
 }
 
 .orgc-member-role {
-  color: #64748B;
-  font-size: 0.71rem;
+  color: #5A687A;
+  font-size: 0.72rem;
 }
 
 .orgc-drawer-backdrop {
