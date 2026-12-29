@@ -33,6 +33,14 @@
   gap: 8px;
   border-bottom: 1px solid #E2E8F0;
   padding-bottom: 0;
+  flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.um-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .um-tab {
@@ -48,6 +56,8 @@
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .um-tab.active {

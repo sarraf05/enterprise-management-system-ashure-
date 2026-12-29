@@ -85,6 +85,7 @@
   background: transparent;
   text-align: left;
   color: #0F172A;
+  flex-shrink: 0;
   transition: background-color 0.1s ease;
 }
 

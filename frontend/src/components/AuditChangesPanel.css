@@ -19,8 +19,15 @@
   padding: 4px;
   background: #e2e8f0;
   border-radius: 12px;
+  flex-shrink: 0;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   max-width: 100%;
+}
+
+.acp-filters::-webkit-scrollbar {
+  display: none;
 }
 
 .acp-filter-btn {
@@ -36,6 +43,7 @@
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
 }
 

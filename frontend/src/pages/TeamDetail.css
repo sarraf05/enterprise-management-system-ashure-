@@ -80,6 +80,7 @@
     border-radius: 14px;
     width: fit-content;
     max-width: 100%;
+    flex-shrink: 0;
 }
 
 .tab-btn {

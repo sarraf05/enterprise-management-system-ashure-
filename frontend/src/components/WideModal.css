@@ -131,6 +131,10 @@
   gap: 18px;
 }
 
+.wide-modal-body > * {
+  flex-shrink: 0;
+}
+
 .wide-modal-error {
   padding: 11px 14px;
   border-radius: 10px;

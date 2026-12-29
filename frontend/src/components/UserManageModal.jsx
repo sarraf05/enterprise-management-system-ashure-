@@ -635,7 +635,9 @@ export default function UserManageModal({
       isOpen={isOpen}
       title={`${targetUser.fullName || targetUser.username}`}
       subtitle={`@${targetUser.username || ''} · ${ROLE_LABELS[targetRole] || targetRole}${
-        targetUser.title ? ` · ${targetUser.title}` : ''
+        targetUser.title && !(ROLE_LABELS[targetRole] || '').toLowerCase().includes(String(targetUser.title).trim().toLowerCase())
+          ? ` · ${targetUser.title}`
+          : ''
       }`}
       icon={
         <span className="umm-modal-icon">

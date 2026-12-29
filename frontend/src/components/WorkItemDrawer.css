@@ -25,6 +25,10 @@
   overflow-y: auto;
 }
 
+.drawer-content > * {
+  flex-shrink: 0;
+}
+
 @keyframes drawerSlideIn {
   from { transform: translateX(100%); }
   to { transform: translateX(0); }
@@ -40,6 +44,7 @@
   position: sticky;
   top: 0;
   z-index: 10;
+  flex-shrink: 0;
 }
 
 .drawer-header-left {
@@ -759,6 +764,7 @@
   border-radius: 10px;
   padding: 3px;
   gap: 2px;
+  flex-shrink: 0;
 }
 
 .drawer-feed-tab {

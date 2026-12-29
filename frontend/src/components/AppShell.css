@@ -113,6 +113,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex-shrink: 0;
 }
 
 .shell-nav-heading {
@@ -147,6 +148,7 @@
   height: 1px;
   background: #F1F5F9;
   margin: 8px 6px;
+  flex-shrink: 0;
 }
 
 .shell-tooltip-full {
